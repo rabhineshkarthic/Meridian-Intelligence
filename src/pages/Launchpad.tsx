@@ -1,0 +1,440 @@
+import {
+  ArrowRight,
+  CircleAlert,
+  CircleCheck,
+  CloudUpload,
+  FileText,
+  Lightbulb,
+  Loader2,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+  TrendingUp,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { cn } from '@/lib/utils'
+import { useWorkspace } from '@/state/workspace'
+import { useLibrary } from '@/state/library'
+import { AnalysisPanel } from '@/components/shared/live'
+import { useAuth } from '@/components/layout/AuthGate'
+import { DossierCard, useOpenDossier } from './Library'
+
+const FOCUS: { id: string; label: string; hint: string; phrase: string; icon: LucideIcon }[] = [
+  { id: 'competitors', label: 'Competitors', hint: 'Who is moving, and how they compare', phrase: 'competitor positioning', icon: Swords },
+  { id: 'trends', label: 'Market trends', hint: 'Direction and momentum of the market', phrase: 'market trends', icon: TrendingUp },
+  { id: 'risks', label: 'Risks', hint: 'Threats, uncertainties and contradictions', phrase: 'risks', icon: ShieldAlert },
+  { id: 'strategy', label: 'Strategy', hint: 'What it means and what to do next', phrase: 'strategic implications', icon: Lightbulb },
+]
+const FALLBACK_ACCEPT = ['.pdf', '.docx', '.txt', '.md', '.markdown']
+
+/** The research question sent to the existing analysis workflow: the analyst's question plus the chosen focus areas. */
+export function missionQuestion(question: string, focus: string[]) {
+  const q = question.trim()
+  const phrases = FOCUS.filter((f) => focus.includes(f.id)).map((f) => f.phrase)
+  if (!phrases.length) return q
+  const list = phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(', ')} and ${phrases[phrases.length - 1]}`
+  return `${q} Focus on ${list}.`
+}
+
+function defaultName(question: string) {
+  const words = question.replace(/[?.!]+$/, '').split(/\s+/).filter(Boolean).slice(0, 7).join(' ')
+  return words.length > 60 ? `${words.slice(0, 57)}…` : words
+}
+
+const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+/** Default page after sign-in: add evidence, define the research mission, then confirm the cost and run the analysis. */
+export default function Launchpad() {
+  const { backend, project, createProject, uploadSources } = useWorkspace()
+  const cfg = backend.config
+  const [files, setFiles] = useState<File[]>([])
+  const [refused, setRefused] = useState<{ name: string; reason: string }[]>([])
+  const [name, setName] = useState('')
+  const [objective, setObjective] = useState('')
+  const [question, setQuestion] = useState('')
+  const [focus, setFocus] = useState<string[]>(FOCUS.map((f) => f.id))
+  const [stage, setStage] = useState<'compose' | 'preparing' | 'ready'>('compose')
+  const [rejected, setRejected] = useState<{ filename: string; error: string }[]>([])
+  const created = useRef<string | null>(null)
+
+  const accept = cfg?.limits.accept?.length ? cfg.limits.accept : FALLBACK_ACCEPT
+  const maxFiles = cfg?.limits.maxSources ?? 20
+  const maxMb = cfg?.limits.maxFileMb ?? 15
+
+  const addFiles = (list: FileList | File[]) => {
+    const next = [...files]
+    const bad: { name: string; reason: string }[] = []
+    for (const f of Array.from(list)) {
+      const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase()
+      if (!accept.includes(ext)) bad.push({ name: f.name, reason: 'Not a PDF, DOCX, TXT or Markdown file.' })
+      else if (f.size > maxMb * 1024 * 1024) bad.push({ name: f.name, reason: `Larger than ${maxMb} MB.` })
+      else if (next.some((x) => x.name === f.name && x.size === f.size)) continue
+      else if (next.length >= maxFiles) bad.push({ name: f.name, reason: `At most ${maxFiles} documents per project.` })
+      else next.push(f)
+    }
+    setFiles(next)
+    setRefused(bad)
+  }
+
+  const fullQuestion = missionQuestion(question, focus)
+  const offline = backend.online === false
+  const demo = !!cfg?.demoMode
+  const canPrepare = stage === 'compose' && files.length > 0 && question.trim().length >= 8 && fullQuestion.length <= 1000 && !offline && !demo
+
+  const prepare = async () => {
+    setStage('preparing')
+    try {
+      // Created once: if the upload fails, trying again adds the documents to the same project.
+      created.current ??= await createProject({
+        name: (name.trim() || defaultName(question)).slice(0, 120),
+        objective: objective.trim(),
+        question: fullQuestion,
+      })
+      const res = await uploadSources(files, created.current)
+      setRejected(res.rejected)
+      setStage('ready')
+    } catch {
+      setStage('compose') // the reason is shown as a notice
+    }
+  }
+
+  const ready = stage === 'ready' && created.current === project.id
+  return (
+    <div className="min-h-full bg-paper">
+      <Hero />
+      <div className="mx-auto max-w-[1180px] px-5 pb-12 md:px-8">
+        {(offline || demo) && (
+          <div className="mb-5 flex items-start gap-2 rounded-lg border border-[#F0DDB4] bg-[#FBF3E3] px-4 py-3 text-sm text-[#8A5D0A]">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {demo
+                ? 'This shared demo is read-only: new analyses are turned off. Explore the saved dossiers in the Intelligence Library.'
+                : 'The MarketRadar backend is not reachable, so a new analysis cannot be started right now.'}{' '}
+              <Link to="/library" className="font-medium underline">
+                Open the Intelligence Library
+              </Link>
+            </span>
+          </div>
+        )}
+
+        <div className="grid gap-5 lg:grid-cols-[1.05fr_1fr]">
+          <StudioCard n="01" title="Evidence" subtitle="The documents MarketRadar reads and cites. Nothing is sent to the AI until you confirm the cost.">
+            <DropZone disabled={stage !== 'compose' || offline || demo} onFiles={addFiles} accept={accept.join(',')} maxMb={maxMb} />
+            {refused.length > 0 && (
+              <ul className="mt-3 space-y-1">
+                {refused.map((r) => (
+                  <li key={r.name} className="flex items-start gap-1.5 text-xs text-signal-rose">
+                    <CircleAlert className="mt-px size-3.5 shrink-0" /> <span className="font-medium">{r.name}</span>: {r.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <EvidenceList files={files} stage={stage} rejected={rejected} onRemove={(f) => setFiles((l) => l.filter((x) => x !== f))} />
+          </StudioCard>
+
+          <StudioCard n="02" title="Research Mission" subtitle="What the client needs to decide, and the question the analysis must answer.">
+            <div className="space-y-4">
+              <Field label="Research question" hint="The analysis answers this question from your documents only.">
+                <textarea
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  rows={3}
+                  disabled={stage !== 'compose'}
+                  placeholder="e.g. How is competition in Nordic heat pumps changing, and what should our client do about it?"
+                  className={fieldCls}
+                />
+              </Field>
+              <div>
+                <div className="eyebrow text-paper-ink">Focus areas</div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {FOCUS.map((f) => {
+                    const on = focus.includes(f.id)
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={stage !== 'compose'}
+                        onClick={() => setFocus((l) => (on ? l.filter((x) => x !== f.id) : [...l, f.id]))}
+                        className={cn(
+                          'flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-60',
+                          on ? 'border-accent-400 bg-accent-50/70' : 'border-paper-line bg-white hover:border-[#D5CCBC]',
+                        )}
+                      >
+                        <span className={cn('mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md', on ? 'bg-accent-500 text-white' : 'bg-paper-deep text-paper-ink')}>
+                          <f.icon className="size-3.5" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[13px] font-semibold text-navy-900">{f.label}</span>
+                          <span className="block text-[11px] leading-snug text-paper-ink">{f.hint}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Project name (optional)">
+                  <input value={name} onChange={(e) => setName(e.target.value)} disabled={stage !== 'compose'} placeholder={question ? defaultName(question) : 'e.g. Nordic heat pumps'} className={cn(fieldCls, 'h-10 py-0')} />
+                </Field>
+                <Field label="Objective (optional)">
+                  <input value={objective} onChange={(e) => setObjective(e.target.value)} disabled={stage !== 'compose'} placeholder="The decision this supports" className={cn(fieldCls, 'h-10 py-0')} />
+                </Field>
+              </div>
+            </div>
+          </StudioCard>
+        </div>
+
+        {stage !== 'ready' && (
+          <div className="mt-5 flex flex-col gap-3 rounded-xl border border-navy-800 bg-navy-900 px-5 py-4 text-white shadow-pop sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 text-sm">
+              <div className="font-medium">
+                {files.length} {files.length === 1 ? 'document' : 'documents'} · {focus.length} focus {focus.length === 1 ? 'area' : 'areas'}
+              </div>
+              <div className="mt-0.5 text-xs text-navy-300">
+                {files.length === 0
+                  ? 'Add at least one document to begin.'
+                  : question.trim().length < 8
+                    ? 'Write the research question the analysis should answer.'
+                    : 'Next: MarketRadar uploads and reads your documents, then shows the exact cost before any AI request.'}
+              </div>
+            </div>
+            <button
+              onClick={prepare}
+              disabled={!canPrepare}
+              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent-500 px-5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-navy-700 disabled:text-navy-400"
+            >
+              {stage === 'preparing' ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+              {stage === 'preparing' ? 'Reading your documents…' : 'Prepare Intelligence Analysis'}
+            </button>
+          </div>
+        )}
+
+        {ready && (
+          <div className="mt-5 animate-rise-in">
+            <StudioCard n="03" title="Confirm and run" subtitle="Your project and documents are saved. Review the exact cost, then run the analysis. The dossier opens when it is ready.">
+              <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr]">
+                <div>
+                  <div className="eyebrow text-paper-ink">Mission</div>
+                  <p className="mt-1.5 font-serif text-[15px] leading-snug text-navy-900">{fullQuestion}</p>
+                  <div className="eyebrow mt-5 text-paper-ink">Extracted documents</div>
+                  <ul className="mt-2 space-y-1.5">
+                    {project.sources.map((s) => (
+                      <li key={s.id} className="flex items-start gap-2 text-sm">
+                        <SourceState status={s.status} />
+                        <span className="min-w-0">
+                          <span className="block truncate text-ink-900">{s.filename ?? s.title}</span>
+                          <span className="block text-xs text-paper-ink">
+                            {s.status === 'Unreadable'
+                              ? 'No readable text found'
+                              : `${s.status} · ${s.passageCount ?? 0} passages${s.wordCount != null ? ` · ${s.wordCount.toLocaleString()} words` : ''}`}
+                            {s.warnings?.length ? ` · ${s.warnings[0]}` : ''}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                    {rejected.map((r) => (
+                      <li key={r.filename} className="flex items-start gap-2 text-sm text-signal-rose">
+                        <CircleAlert className="mt-0.5 size-4 shrink-0" /> {r.filename}: {r.error}
+                      </li>
+                    ))}
+                  </ul>
+                  <Link to="/sources" className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent-700 hover:underline">
+                    Open Source Integration <ArrowRight className="size-3" />
+                  </Link>
+                </div>
+                <div className="rounded-lg border border-line bg-white p-4">
+                  <AnalysisPanel />
+                </div>
+              </div>
+            </StudioCard>
+          </div>
+        )}
+
+        <RecentDossiers />
+      </div>
+    </div>
+  )
+}
+
+const fieldCls =
+  'mt-1.5 w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-[16px] text-ink-900 placeholder:text-ink-400 transition-colors focus:border-accent-400 focus:outline-none focus:ring-2 focus:ring-accent-400/20 disabled:bg-paper sm:text-sm'
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="eyebrow text-paper-ink">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-ink-400">{hint}</span>}
+    </label>
+  )
+}
+
+function Hero() {
+  const { auth } = useAuth()
+  const friend = auth.mode === 'friends' ? auth.user : null
+  const steps = ['Add evidence', 'Define the mission', 'Confirm cost', 'Open the dossier']
+  return (
+    <div className="studio-grain relative overflow-hidden border-b border-paper-line">
+      <div className="pointer-events-none absolute -right-24 -top-24 size-[340px] rounded-full bg-accent-400/10 blur-3xl" />
+      <div className="relative mx-auto max-w-[1180px] px-5 pb-8 pt-10 md:px-8 md:pt-12">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-2xs font-semibold uppercase tracking-[0.14em] text-accent-700">MarketRadar Studio · Research Launchpad</div>
+          {friend && <div className="truncate text-xs text-paper-ink">Signed in as <span className="font-medium text-navy-900">{friend.email}</span></div>}
+        </div>
+        <h1 className="mt-3 font-serif text-[34px] font-semibold leading-[1.05] tracking-[-0.015em] text-navy-900 md:text-[46px]">Turn evidence into advantage.</h1>
+        <p className="mt-3 max-w-[600px] text-[15px] leading-relaxed text-paper-ink">
+          Bring your market documents and a sharp question. MarketRadar reads every page, cites its evidence and assembles a consulting-grade intelligence dossier you can verify.
+        </p>
+        <ol className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
+          {steps.map((s, i) => (
+            <li key={s} className="flex items-center gap-2 text-xs font-medium text-navy-700">
+              <span className="tnum inline-flex size-5 items-center justify-center rounded-full border border-navy-300 font-mono text-[10px] text-navy-500">{i + 1}</span>
+              {s}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  )
+}
+
+function StudioCard({ n, title, subtitle, children }: { n: string; title: string; subtitle: string; children: ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-paper-line bg-white/90 p-5 shadow-panel md:p-6">
+      <div className="studio-rule pt-3">
+        <div className="flex items-baseline gap-2.5">
+          <span className="font-mono text-xs font-medium text-accent-600">{n}</span>
+          <h2 className="font-serif text-[21px] font-semibold tracking-[-0.01em] text-navy-900">{title}</h2>
+        </div>
+        <p className="mt-1 text-[13px] leading-relaxed text-paper-ink">{subtitle}</p>
+      </div>
+      <div className="mt-5">{children}</div>
+    </section>
+  )
+}
+
+function DropZone({ disabled, onFiles, accept, maxMb }: { disabled: boolean; onFiles: (f: FileList) => void; accept: string; maxMb: number }) {
+  const [over, setOver] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (!disabled) setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        if (!disabled && e.dataTransfer.files.length) onFiles(e.dataTransfer.files)
+      }}
+      className={cn(
+        'relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-9 text-center transition-colors',
+        disabled ? 'border-paper-line bg-paper/60 opacity-70' : over ? 'border-accent-400 bg-accent-50' : 'border-[#D9D0C1] bg-paper/70 hover:border-accent-400/70',
+      )}
+    >
+      <span className={cn('inline-flex size-12 items-center justify-center rounded-full transition-colors', over ? 'bg-accent-500 text-white' : 'bg-white text-accent-600 shadow-panel')}>
+        <CloudUpload className="size-5" />
+      </span>
+      <div className="mt-3 text-sm font-semibold text-navy-900">Drop your documents here</div>
+      <div className="mt-0.5 text-xs text-paper-ink">PDF, DOCX, TXT or Markdown · up to {maxMb} MB each</div>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+        className="mt-4 inline-flex h-10 items-center rounded-lg border border-navy-900 bg-white px-4 text-sm font-medium text-navy-900 transition-colors hover:bg-navy-900 hover:text-white disabled:pointer-events-none sm:h-9"
+      >
+        Browse files
+      </button>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept={accept}
+        className="hidden"
+        aria-label="Choose documents"
+        onChange={(e) => {
+          if (e.target.files?.length) onFiles(e.target.files)
+          e.target.value = ''
+        }}
+      />
+    </div>
+  )
+}
+
+function EvidenceList({ files, stage, rejected, onRemove }: { files: File[]; stage: string; rejected: { filename: string }[]; onRemove: (f: File) => void }) {
+  if (!files.length) return null
+  const total = files.reduce((a, f) => a + f.size, 0)
+  return (
+    <div className="mt-4">
+      <div className="flex items-baseline justify-between">
+        <span className="eyebrow text-paper-ink">Selected evidence</span>
+        <span className="tnum text-xs text-paper-ink">
+          {files.length} {files.length === 1 ? 'document' : 'documents'} · {kb(total)}
+        </span>
+      </div>
+      <ul className="mt-2 divide-y divide-paper-line rounded-lg border border-paper-line bg-white">
+        {files.map((f) => {
+          const failed = rejected.some((r) => r.filename === f.name)
+          return (
+            <li key={`${f.name}:${f.size}`} className="flex items-center gap-3 px-3 py-2.5">
+              <FileText className="size-4 shrink-0 text-navy-500" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm text-ink-900">{f.name}</div>
+                <div className="text-[11px] text-paper-ink">
+                  {f.name.slice(f.name.lastIndexOf('.') + 1).toUpperCase()} · {kb(f.size)} ·{' '}
+                  {stage === 'compose' ? 'Ready to upload' : stage === 'preparing' ? 'Uploading and extracting…' : failed ? 'Not added' : 'Uploaded'}
+                </div>
+              </div>
+              {stage === 'compose' ? (
+                <button onClick={() => onRemove(f)} className="rounded p-1.5 text-ink-400 hover:bg-paper hover:text-ink-700" aria-label={`Remove ${f.name}`}>
+                  <X className="size-4" />
+                </button>
+              ) : stage === 'preparing' ? (
+                <Loader2 className="size-4 animate-spin text-accent-600" />
+              ) : failed ? (
+                <CircleAlert className="size-4 text-signal-rose" />
+              ) : (
+                <CircleCheck className="size-4 text-accent-600" />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function SourceState({ status }: { status: string }) {
+  if (status === 'Processed') return <CircleCheck className="mt-0.5 size-4 shrink-0 text-accent-600" />
+  if (status === 'Unreadable') return <CircleAlert className="mt-0.5 size-4 shrink-0 text-signal-rose" />
+  if (status === 'Partial') return <CircleAlert className="mt-0.5 size-4 shrink-0 text-signal-amber" />
+  return <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-accent-600" />
+}
+
+function RecentDossiers() {
+  const { dossiers } = useLibrary()
+  const open = useOpenDossier()
+  const navigate = useNavigate()
+  const recent = dossiers.filter((d) => d.status === 'completed').slice(0, 3)
+  if (!recent.length) return null
+  return (
+    <div className="mt-10">
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-serif text-lg font-semibold text-navy-900">Continue from your library</h2>
+        <button onClick={() => navigate('/library')} className="inline-flex items-center gap-1 text-xs font-medium text-accent-700 hover:underline">
+          All saved analyses <ArrowRight className="size-3" />
+        </button>
+      </div>
+      <div className="mt-3 grid gap-3 md:grid-cols-3">
+        {recent.map((d) => (
+          <DossierCard key={d.key} d={d} open={() => open(d)} current={false} compact />
+        ))}
+      </div>
+    </div>
+  )
+}

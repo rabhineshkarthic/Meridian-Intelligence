@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body {
+    @apply bg-canvas text-ink-900 font-sans text-base;
+    font-feature-settings: 'cv11', 'ss01', 'tnum' 0;
+  }
+  ::selection { background: #D2EEEA; }
+  *:focus-visible { @apply outline-none ring-2 ring-accent-400/60 ring-offset-1; }
+}
+
+@layer components {
+  .tnum { font-variant-numeric: tabular-nums; }
+  .eyebrow { @apply text-2xs font-semibold uppercase tracking-[0.08em] text-ink-500; }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: #D3D8E0 transparent; }
+  .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: #D3D8E0; border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+  .scroll-dark { scrollbar-width: thin; scrollbar-color: #2B3F63 transparent; }
+  .mark-hl { background: linear-gradient(transparent 8%, rgba(43,179,163,0.22) 8%, rgba(43,179,163,0.22) 92%, transparent 92%); @apply rounded-[2px] px-0.5 -mx-0.5 text-ink-900; }
+  .mark-hl-contra { background: linear-gradient(transparent 8%, rgba(194,84,122,0.18) 8%, rgba(194,84,122,0.18) 92%, transparent 92%); @apply rounded-[2px] px-0.5 -mx-0.5 text-ink-900; }
+  .studio-grain { background-image: radial-gradient(rgba(107,100,87,0.07) 1px, transparent 1px); background-size: 18px 18px; }
+  .studio-rule { background-image: linear-gradient(90deg, #2BB3A3 0, #2BB3A3 28px, transparent 28px); background-size: 100% 2px; background-repeat: no-repeat; }
+  .dot-grid { background-image: radial-gradient(rgba(16,24,40,0.07) 1px, transparent 1px); background-size: 14px 14px; }
+}
+
+@page { size: A4; margin: 12mm 0; }
+@page :first { margin: 0; }
+
+@media print {
+  html, body { background: white !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .no-print { display: none !important; }
+  .print-shell, .print-shell > div, main { display: block !important; height: auto !important; overflow: visible !important; }
+  .print-page { box-shadow: none !important; border-radius: 0 !important; margin: 0 !important; max-width: none !important; }
+}

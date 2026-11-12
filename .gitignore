@@ -1,0 +1,77 @@
+# Meridian Intelligence: never commit secrets, private research data or local artifacts.
+
+# --- Secrets and credentials (API key, Gmail SMTP app password, any copies) ---
+.env
+.env.*
+!.env.example
+*.env
+*.save
+*.pem
+*.key
+*.p12
+credentials*.json
+secrets*
+
+# --- Databases, sessions, spending ledger (all live in the data folders below too) ---
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-wal
+*.db-shm
+*-wal
+*-shm
+*.lock
+backend/.meridian-spend.lock
+
+# --- Private research data: uploads, extracted text, team/demo data, archives ---
+backend/data/
+backend/friends_data/
+backend/demo_data/
+uploads/
+**/uploads/
+archive/
+
+# --- Invitation codes and generated login links ---
+*invite*.txt
+*invites*
+*codes*.txt
+*links*.txt
+
+# --- Backups, logs, temporary files ---
+backend/backups/
+backups/
+*.bak
+*.backup
+*.log
+logs/
+tmp/
+*.tmp
+*.swp
+*~
+
+# --- Dependencies and virtual environments ---
+node_modules/
+backend/.venv/
+.venv/
+venv/
+
+# --- Build output (every local build folder: dist, dist-team, dist-team-otp, ...) ---
+dist/
+dist-*/
+*.local
+*.tsbuildinfo
+
+# --- Caches ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vite/
+.cache/
+
+# --- Editor and OS files ---
+.DS_Store
+.idea/
+.vscode/
