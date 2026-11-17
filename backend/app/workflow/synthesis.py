@@ -22,7 +22,7 @@ from datetime import datetime
 from app import budget, config, db, retrieval
 from app.insight_checks import independent_sources
 from app.llm.prompt import render_documents
-from app.workflow import merge, orchestrator as O, plan as P
+from app.workflow import merge, orchestrator as O, plan as P, workspace as W
 from app.workflow import tasks as T
 from app.workflow.orchestrator import WorkflowError
 
@@ -52,34 +52,51 @@ def _verified(a: dict) -> list[dict]:
     return [f for f in a.get("findings", []) if f.get("evidenceStatus") != "insufficient"]
 
 
+def eligibility(r: dict) -> tuple[bool, str]:
+    """Whether a run can be combined, and why not."""
+    a = db.loads(r.get("analysis"), {}) or {}
+    if r["status"] != "completed":
+        return False, ("Still running." if r["status"] in ("queued", "running") else "Did not complete (failed or stopped).")
+    if _is_synthesis(r):
+        return False, "A Grand Synthesis itself: combine the original analyses instead."
+    if not _verified(a) and not a.get("competitors"):
+        return False, "No verified finding to combine."
+    return True, ""
+
+
 def candidates(project_id: str) -> dict:
-    """Every analysis of the project, whether it can be combined, and why not. Free and read-only."""
+    """Every analysis of the project (and, in a consolidated workspace, every linked analysis of another project), whether it
+    can be combined, and why not. Free and read-only."""
     with db.connect() as conn:
         if not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
             raise WorkflowError(404, "Project not found.")
-        runs = [dict(r) for r in conn.execute("SELECT * FROM runs WHERE project_id=? ORDER BY seq", (project_id,))]
+        linked = W.links(conn, project_id)
+        runs = [dict(r) for r in conn.execute(f"SELECT * FROM runs WHERE project_id=? OR id IN ({','.join('?' * len(linked))}) ORDER BY project_id=?, completed_at, seq",
+                                              (project_id, *linked, project_id))]
+        projects = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, code FROM projects")}
+        labels = {r["id"]: W.run_label(conn, r, project_id) for r in runs}
     out = []
     for r in runs:
         a = db.loads(r.get("analysis"), {}) or {}
         wf = a.get("workflow") or {}
         synth = _is_synthesis(r)
         verified = _verified(a)
-        eligible, reason = True, ""
-        if r["status"] != "completed":
-            eligible, reason = False, ("Still running." if r["status"] in ("queued", "running") else "Did not complete (failed or stopped).")
-        elif synth:
-            eligible, reason = False, "A Grand Synthesis itself: combine the original analyses instead."
-        elif not verified and not a.get("competitors"):
-            eligible, reason = False, "No verified finding to combine."
+        eligible, reason = eligibility(r)
+        link = linked.get(r["id"])
+        if link and hashlib.sha256((r["analysis"] or "").encode()).hexdigest() != link["analysis_sha256"]:
+            eligible, reason = False, "Changed since it was linked to this workspace."
         limits = [*(wf.get("incompleteModules") or [])]
-        out.append({"runId": r["id"], "label": f"R{r['seq']}", "question": r["question"], "completedAt": r.get("completed_at") or r.get("started_at"),
+        pr = projects.get(r["project_id"], {})
+        out.append({"runId": r["id"], "label": labels[r["id"]], "question": r["question"], "completedAt": r.get("completed_at") or r.get("started_at"),
+                    "projectId": r["project_id"], "projectCode": pr.get("code", ""), "projectName": pr.get("name", ""), "linked": bool(link),
                     "status": r["status"], "outcome": r.get("outcome"), "kind": "synthesis" if synth else ("workflow" if r.get("raw_format") == T.RAW_FORMAT else "single-pass"),
                     "focus": _focus_labels(r), "legacy": r.get("raw_format") != T.RAW_FORMAT or not _focus_labels(r),
                     "findings": len(verified), "competitors": len(a.get("competitors") or []), "incompleteModules": limits,
                     "aiLimitations": a.get("aiLimitations", ""), "eligible": eligible, "reason": reason,
                     "selectedByDefault": eligible and r.get("outcome") != "incomplete",
                     "note": "Incomplete analysis: its verified part can be combined, with that limitation disclosed." if eligible and r.get("outcome") == "incomplete" else ""})
-    return {"projectId": project_id, "analyses": out, "focusAreas": [{"key": f.key, "label": f.label} for f in P.FOCUS_AREAS]}
+    return {"projectId": project_id, "analyses": out, "focusAreas": [{"key": f.key, "label": f.label} for f in P.FOCUS_AREAS],
+            "workspace": bool(linked)}
 
 
 def _sources(conn, project_id: str, run_ids: list[str]) -> list[dict]:
@@ -88,15 +105,42 @@ def _sources(conn, project_id: str, run_ids: list[str]) -> list[dict]:
     if len(run_ids) > 10:
         raise WorkflowError(422, "Combine at most ten analyses at once.")
     out = []
+    linked = W.links(conn, project_id)
     for i, rid in enumerate(run_ids, start=1):
         r = db.row(conn.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone())
-        if not r or r["project_id"] != project_id:
-            raise WorkflowError(422, "Every analysis must belong to this project; analyses of other projects are never combined.")
+        link = linked.get(rid)
+        if not r or (r["project_id"] != project_id and not link):
+            raise WorkflowError(422, "Every analysis must belong to this project or be linked to it; analyses of other projects are never combined.")
         if r["status"] != "completed" or _is_synthesis(r):
             raise WorkflowError(422, f"R{r['seq']} cannot be combined: only completed analyses (not a Grand Synthesis) can be.")
+        sha = hashlib.sha256((r["analysis"] or "").encode()).hexdigest()
+        label = W.run_label(conn, r, project_id)
+        if link and sha != link["analysis_sha256"]:
+            raise WorkflowError(422, f"{label} has changed since it was linked to this workspace: it is not combined.")
         a = db.loads(r["analysis"], {}) or {}
-        out.append({"alias": f"A{i}", "run": r, "analysis": a, "sha": hashlib.sha256((r["analysis"] or "").encode()).hexdigest()})
+        out.append({"alias": f"A{i}", "run": r, "analysis": a, "sha": sha, "label": label, "docMap": link["doc_map"] if link else None})
     return out
+
+
+def _remap(src: dict, cites: list[dict]) -> list[dict]:
+    """A linked analysis's citations in the workspace's document numbering. A citation that cannot be mapped stops the
+    synthesis (never silently dropped)."""
+    m = src.get("docMap")
+    if m is None:
+        return cites
+    out = []
+    for c in cites:
+        sid, suffix = c["passageId"].split("-", 1)
+        if c["sourceId"] not in m or sid not in m:
+            raise WorkflowError(422, f"{src['label']}: citation {c.get('id', c['passageId'])} refers to a document that is not in the workspace.")
+        out.append({**c, "sourceId": m[c["sourceId"]], "passageId": f"{m[sid]}-{suffix}", "originalPassageId": c["passageId"]})
+    return out
+
+
+def _retext(src: dict, text: str) -> str:
+    """Document IDs mentioned in a linked analysis's AI-written text, in the workspace numbering."""
+    m = src.get("docMap")
+    return re.sub(r"\bD\d+\b", lambda x: m.get(x.group(0), x.group(0)), text or "") if m else text
 
 
 def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
@@ -114,7 +158,7 @@ def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
 
     for src in srcs:
         a, alias, run = src["analysis"], src["alias"], src["run"]
-        ev = a.get("evidence") or {}
+        ev = {k: v for k, v in zip((a.get("evidence") or {}).keys(), _remap(src, list((a.get("evidence") or {}).values())))}
         local: dict[str, str] = {}
         kept = 0
         for f in _verified(a):
@@ -126,7 +170,7 @@ def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
                 continue
             key_text = re.sub(r"\W+", " ", (f.get("statement") or "").lower()).strip()
             key_cites = frozenset((c["passageId"], c["quote"]) for c in cites if c.get("relation") == "supports")
-            origin = {"alias": alias, "runId": run["id"], "runLabel": f"R{run['seq']}", "findingId": f["id"]}
+            origin = {"alias": alias, "runId": run["id"], "runLabel": src["label"], "projectId": run["project_id"], "findingId": f["id"]}
             dup = by_text.get(key_text) or (by_cites.get(key_cites) if key_cites else None)
             if dup:
                 origins[dup].append(origin)
@@ -144,8 +188,8 @@ def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
                     f"scope={f.get('scope') or ''}", f"metric={f.get('metric') or 'none'}", f"nature={f.get('nature') or 'reported'}",
                     f"definition={f.get('definition') or 'Not stated'}"]
             t = task(alias, _module_of(f))
-            t["records"].append({"kind": "finding", "key": lab, "title": f.get("title", ""), "text": f.get("statement", ""),
-                                 "detail": f.get("interpretation", ""), "extra": "", "tags": tags, "links": list(f.get("companies") or []),
+            t["records"].append({"kind": "finding", "key": lab, "title": _retext(src, f.get("title", "")), "text": _retext(src, f.get("statement", "")),
+                                 "detail": _retext(src, f.get("interpretation", "")), "extra": "", "tags": tags, "links": list(f.get("companies") or []),
                                  "cites": [f"{c['passageId']} | {c.get('relation') or 'supports'} | {c['quote']}" for c in cites]})
             t["passageIds"] |= {c["passageId"] for c in cites}
             kept += 1
@@ -155,7 +199,7 @@ def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
             if not links or not cites:
                 continue
             t = task(alias, "market")
-            t["records"].append({"kind": "trend", "key": f"T{len(t['records']) + 1}", "title": tr.get("title", ""), "text": tr.get("description", ""),
+            t["records"].append({"kind": "trend", "key": f"T{len(t['records']) + 1}", "title": _retext(src, tr.get("title", "")), "text": _retext(src, tr.get("description", "")),
                                  "detail": "", "extra": "", "tags": [f"direction={tr.get('direction', 'Emerging')}", f"horizon={tr.get('horizon', 'Not stated')}"],
                                  "links": links, "cites": [f"{c['passageId']} | supports | {c['quote']}" for c in cites[:2]]})
             t["passageIds"] |= {c["passageId"] for c in cites[:2]}
@@ -168,14 +212,14 @@ def _imports(srcs: list[dict], present: set[str]) -> tuple[list[dict], dict]:
                 pass  # the same company from an earlier analysis: one record; its profile statements are still added below
             else:
                 role = {"Competitor": "competitor", "Supplier": "supplier", "Customer": "customer", "Partner": "partner"}.get(c.get("role", ""), "other")
-                t["records"].append({"kind": "competitor", "key": c["name"], "title": c["name"], "text": c.get("summary", ""), "detail": "", "extra": "",
+                t["records"].append({"kind": "competitor", "key": c["name"], "title": c["name"], "text": _retext(src, c.get("summary", "")), "detail": "", "extra": "",
                                      "tags": [f"type={role}", f"segment={c.get('segment') or 'Not stated'}", f"hq={c.get('hq') or 'Not stated'}"],
                                      "links": [], "cites": [f"{cites[0]['passageId']} | supports | {cites[0]['quote']}"]})
                 t["passageIds"].add(cites[0]["passageId"])
             for pr in c.get("profile") or []:
                 pc = [ev[e] for e in pr.get("evidence", []) if e in ev and ev[e]["sourceId"] in present]
                 if pc:
-                    t["records"].append({"kind": "profile", "key": c["name"], "title": pr.get("dimension", ""), "text": pr.get("text", ""), "detail": "",
+                    t["records"].append({"kind": "profile", "key": c["name"], "title": pr.get("dimension", ""), "text": _retext(src, pr.get("text", "")), "detail": "",
                                          "extra": "", "tags": [], "links": [], "cites": [f"{pc[0]['passageId']} | supports | {pc[0]['quote']}"]})
                     t["passageIds"].add(pc[0]["passageId"])
         stats["bySource"][alias] = kept
@@ -200,7 +244,8 @@ def _synthesis_info(srcs: list[dict], stats: dict, warnings: list[str]) -> dict:
     for s in srcs:
         r, a = s["run"], s["analysis"]
         b = a.get("benchmark") or {}
-        sources.append({"alias": s["alias"], "runId": r["id"], "runLabel": f"R{r['seq']}", "question": r["question"],
+        sources.append({"alias": s["alias"], "runId": r["id"], "runLabel": s["label"], "projectId": r["project_id"], "linked": s["docMap"] is not None,
+                        "question": r["question"],
                         "completedAt": r.get("completed_at") or r.get("started_at") or "", "focus": _focus_labels(r), "outcome": r.get("outcome"),
                         "limitations": "; ".join((a.get("workflow") or {}).get("incompleteModules") or []),
                         "findings": stats["bySource"].get(s["alias"], 0), "analysisSha256": s["sha"],
@@ -220,7 +265,7 @@ def _warnings(srcs: list[dict], stats: dict) -> list[str]:
     legacy = [s["alias"] for s in srcs if not _focus_labels(s["run"])]
     if legacy:
         w.append(f"{', '.join(legacy)} predate focus areas: their areas are inferred from their findings.")
-    incomplete = [f"{s['alias']} (R{s['run']['seq']})" for s in srcs if s["run"].get("outcome") == "incomplete"]
+    incomplete = [f"{s['alias']} ({s['label']})" for s in srcs if s["run"].get("outcome") == "incomplete"]
     if incomplete:
         w.append(f"{', '.join(incomplete)} did not complete every module: only their verified part is combined.")
     if len({s["run"]["question"].strip().lower() for s in srcs}) > 1:
@@ -230,7 +275,8 @@ def _warnings(srcs: list[dict], stats: dict) -> list[str]:
     return w
 
 
-def _build(project_id: str, run_ids: list[str], model: str) -> tuple[dict, list[dict], list[dict], list[str]]:
+def _build(project_id: str, run_ids: list[str], model: str, question: str | None = None,
+           recommendations: int | None = None) -> tuple[dict, list[dict], list[dict], list[str]]:
     """(plan, import tasks, sources, source document IDs). Local only."""
     from app.pipeline import validate
 
@@ -239,7 +285,12 @@ def _build(project_id: str, run_ids: list[str], model: str) -> tuple[dict, list[
             raise WorkflowError(404, "Project not found.")
         srcs = _sources(conn, project_id, run_ids)
         present = {r["id"] for r in conn.execute("SELECT id FROM sources WHERE project_id=?", (project_id,))}
-        source_ids = sorted({x for s in srcs for x in db.loads(s["run"]["source_ids"], []) if x in present}, key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)
+        for s in srcs:  # a linked analysis needs every document of its map in the workspace
+            gone = sorted(set((s["docMap"] or {}).values()) - present)
+            if gone:
+                raise WorkflowError(422, f"{s['label']}: workspace document(s) {', '.join(gone)} were removed; it cannot be combined here.")
+        ids = lambda s: [(s["docMap"] or {}).get(x, x) if s["docMap"] is not None else x for x in db.loads(s["run"]["source_ids"], [])]  # noqa: E731
+        source_ids = sorted({x for s in srcs for x in ids(s) if x in present}, key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)
         imports, stats = _imports(srcs, present)
         if not imports:
             raise WorkflowError(422, "The selected analyses hold no verified material that still matches the project's documents.")
@@ -248,6 +299,8 @@ def _build(project_id: str, run_ids: list[str], model: str) -> tuple[dict, list[
     stats["modules"] = sorted({t["module"] for t in imports})
     warnings = _warnings(srcs, stats)
     syn = _synthesis_info(srcs, stats, warnings)
+    if recommendations:
+        syn["recommendationCount"] = recommendations
     # The analysis as imported (no AI call): re-verifies every quotation and gives exact context sizes for the estimate.
     ts = [{"key": t["key"], "module": t["module"], "kind": "import", "status": "completed", "output": t["output"], "params": {"passageIds": t["passageIds"], "origins": t["origins"]},
            "checks": {}, "completed_order": i, "seq": i} for i, t in enumerate(imports, start=1)]
@@ -272,7 +325,7 @@ def _build(project_id: str, run_ids: list[str], model: str) -> tuple[dict, list[
     rejected = len(res["report"].get("rejected") or [])
     if rejected:
         warnings.append(f"{rejected} imported quotation(s) no longer match the current documents and were excluded (re-checked locally).")
-    question = _question(srcs)
+    question = (question or "").strip() or _question(srcs)
     task_list = []
 
     def add(key: str, module: str, kind: str, label: str, xml: str, text: str, dynamic: str):
@@ -317,17 +370,17 @@ def _build(project_id: str, run_ids: list[str], model: str) -> tuple[dict, list[
 
 def _question(srcs: list[dict]) -> str:
     qs = list(dict.fromkeys(s["run"]["question"].strip() for s in srcs))
-    q = "Grand Synthesis of " + ", ".join(f"{s['alias']} (R{s['run']['seq']})" for s in srcs) + ": " + (qs[0] if len(qs) == 1 else " | ".join(qs))
+    q = "Grand Synthesis of " + ", ".join(f"{s['alias']} ({s['label']})" for s in srcs) + ": " + (qs[0] if len(qs) == 1 else " | ".join(qs))
     return q[:1000]
 
 
-def make_plan(project_id: str, run_ids: list[str], model: str) -> dict:
+def make_plan(project_id: str, run_ids: list[str], model: str, question: str | None = None, recommendations: int | None = None) -> dict:
     """The synthesis plan shown before approval: analyses combined, areas covered and missing, warnings, tasks and maximum
     cost. Local only: nothing is sent to Anthropic."""
     O._guard_mode()
     if model not in config.settings.allowed_models:
         raise WorkflowError(422, f"Model '{model}' is not enabled.")
-    pl, _, _, _ = _build(project_id, run_ids, model)
+    pl, _, _, _ = _build(project_id, run_ids, model, question, recommendations)
     s = config.settings
     with db.connect() as conn:
         try:
@@ -350,10 +403,10 @@ def make_plan(project_id: str, run_ids: list[str], model: str) -> dict:
 
 
 def start(project_id: str, run_ids: list[str], model: str, confirmed: float | None, idempotency_key: str | None, user_id: str | None = None,
-          repair: bool = False) -> dict:
+          repair: bool = False, question: str | None = None, recommendations: int | None = None) -> dict:
     from app.pipeline import _running, _running_lock, get_run, input_fingerprint
 
-    pl = make_plan(project_id, run_ids, model)
+    pl = make_plan(project_id, run_ids, model, question, recommendations)
     s = config.settings
     if confirmed is None:
         raise WorkflowError(428, f"Approve the maximum cost of ${pl['maxCostUsd']:.4f} before starting. No request was sent.")
@@ -361,7 +414,7 @@ def start(project_id: str, run_ids: list[str], model: str, confirmed: float | No
         raise WorkflowError(422, f"The approved amount ${confirmed:.4f} is above the per-analysis cap of ${s.max_cost_per_analysis_usd:.2f}. No request was sent.")
     if not s.ai_configured:
         raise WorkflowError(503, "No Anthropic API key is configured.")
-    _, imports, srcs, source_ids = _build(project_id, run_ids, model)
+    _, imports, srcs, source_ids = _build(project_id, run_ids, model, question, recommendations)
     run_id = f"run_{uuid.uuid4().hex[:12]}"
     ledger_id = f"sp_{uuid.uuid4().hex[:12]}"
     with db.connect() as conn:

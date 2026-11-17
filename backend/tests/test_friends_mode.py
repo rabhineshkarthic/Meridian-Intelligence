@@ -569,3 +569,21 @@ def test_invite_with_an_exact_expiry_is_enforced_at_the_boundary(env, monkeypatc
         auth._failed.clear()
         r = client().post("/api/auth/redeem", json={"code": code})
         assert (r.status_code == 200) is ok, (now, r.status_code)
+
+
+def test_cross_project_consolidation_needs_access_to_every_project(env, monkeypatch):
+    """Matching names never grant access: another member's same-named project is neither listed nor consolidated."""
+    private_mode(monkeypatch)
+    monkeypatch.setenv("MERIDIAN_TEAM_WORKFLOW", "true")
+    from app import config
+
+    config.reload_settings()
+    a, b = login(env["codes"]["alice"]), login(env["codes"]["bob"])
+    apid, aids = new_project(a, "Heat pumps")
+    bpid, bids = new_project(b, "Heat pumps")
+    ra, rb = run_ok(a, apid, aids), run_ok(b, bpid, bids)
+    assert {p["projectId"] for p in b.get(f"/api/projects/{bpid}/synthesis/matching").json()["projects"]} == {bpid}
+    for path in ("synthesis/workspace/preview", "synthesis/workspace"):
+        r = b.post(f"/api/projects/{bpid}/{path}", json={"runIds": [rb["id"], ra["id"]]})
+        assert r.status_code == 403 and "alice" not in r.text.lower(), (path, r.status_code)
+    assert len(b.get("/api/projects").json()) == 1  # nothing was created

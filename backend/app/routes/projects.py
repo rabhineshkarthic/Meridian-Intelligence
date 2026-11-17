@@ -155,6 +155,7 @@ def delete_project(project_id: str, request: Request) -> None:
         # Grand Synthesis links of this project's runs (the runs themselves go with the project). The spending ledger and
         # usage records are kept, so the budgets still count what was spent.
         conn.execute("DELETE FROM synthesis_sources WHERE run_id IN (SELECT id FROM runs WHERE project_id=?)", (project_id,))
+        conn.execute("DELETE FROM workspace_links WHERE workspace_id=? OR source_run_id IN (SELECT id FROM runs WHERE project_id=?)", (project_id, project_id))
         for t in ("passages", "evidence", "reviews"):
             conn.execute(f"DELETE FROM {t} WHERE project_id=?", (project_id,))
         conn.execute("DELETE FROM projects WHERE id=?", (project_id,))

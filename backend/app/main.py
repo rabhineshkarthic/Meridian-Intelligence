@@ -84,8 +84,8 @@ FRIENDS_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = tuple(
         ({"POST"}, _P + r"/(workflow|workflow/plan|corrections|corrections/[^/]+/resolve)"),
         ({"GET", "HEAD"}, r"/api/runs/[^/]+/workflow"),
         # Grand Synthesis (Combine analyses): same rules as the workflow.
-        ({"GET", "HEAD"}, _P + r"/synthesis/candidates"),
-        ({"POST"}, _P + r"/(synthesis|synthesis/plan)"),
+        ({"GET", "HEAD"}, _P + r"/synthesis/(candidates|matching)"),
+        ({"POST"}, _P + r"/(synthesis|synthesis/plan|synthesis/workspace|synthesis/workspace/preview)"),
         ({"POST"}, r"/api/runs/[^/]+/workflow/(resume-plan|resume)"),
         ({"PATCH"}, _P + r"(/questions/[^/]+|/sources/[^/]+)?"),
         ({"PUT"}, _P + r"/(reviews|contradiction-reviews)/[^/]+"),

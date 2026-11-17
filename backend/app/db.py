@@ -273,6 +273,12 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS synthesis_sources (
       run_id TEXT NOT NULL, source_run_id TEXT NOT NULL, alias TEXT NOT NULL, analysis_sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
       PRIMARY KEY (run_id, source_run_id))""",
+    # Consolidated workspaces: completed analyses of other projects linked (never copied or changed) into a workspace project
+    # that holds copies of their documents; doc_map gives each original document ID's ID in the workspace.
+    """CREATE TABLE IF NOT EXISTS workspace_links (
+      workspace_id TEXT NOT NULL, source_run_id TEXT NOT NULL, source_project_id TEXT NOT NULL, analysis_sha256 TEXT NOT NULL,
+      doc_map TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, source_run_id))""",
 ]
 
 # Friends mode only (never applied to the local app's database): invited users, their sessions, project ownership

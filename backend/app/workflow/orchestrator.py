@@ -455,6 +455,14 @@ def _state(run: dict) -> tuple[list[dict], dict, list[PromptDocument], dict]:
 
     plan = db.loads(run["raw_output"], {}).get("plan", {})
     res = merge.assemble(run["question"], ts, docs, groups, plan.get("modules", []), validate)
+    n = (plan.get("synthesis") or {}).get("recommendationCount")
+    if n:  # a Grand Synthesis asked for exactly n prioritised recommendations: the first n, in the model's priority order
+        a = res["analysis"]
+        if len(a["recommendationDetails"]) > n:
+            a["recommendationDetails"] = a["recommendationDetails"][:n]
+            a["recommendations"] = a["recommendations"][:n]
+        elif any(t["kind"] == "strategy" and t["status"] in merge.DONE for t in ts) and len(a["recommendationDetails"]) < n:
+            a.setdefault("evidenceGaps", []).append({"module": "strategy", "text": f"{len(a['recommendationDetails'])} of the {n} requested recommendations could be linked to verified findings."})
     return ts, res, docs, {"geography": geography, "groups": groups, "scope": plan.get("focus"), "synthesis": plan.get("synthesis")}
 
 
@@ -585,7 +593,9 @@ def _inputs_unscoped(t: dict, run: dict, a: dict, docs: list[PromptDocument], ex
             return (merge.strategy_context(a) + "\n\n" + _synthesis_blocks(syn, conclusions=True),
                     T.context_task(q, "Derive implications and recommendations from the verified material above. It combines several earlier "
                                       "analyses: prefer recommendations that connect perspectives (link findings from each perspective they rest "
-                                      "on), and say where evidence is shared between analyses rather than independent."),
+                                      "on), and say where evidence is shared between analyses rather than independent."
+                                      + (f" Return exactly {syn['recommendationCount']} recommendations, ranked by priority: R1 is the most important."
+                                         if syn.get("recommendationCount") else "")),
                     {**t["params"], "findingIds": a["priorityFindings"]})
         return merge.strategy_context(a), T.context_task(q, "Derive implications and recommendations from the verified material above."), \
             {**t["params"], "findingIds": a["priorityFindings"]}
