@@ -321,7 +321,7 @@ def wf(client, monkeypatch):
 
 def ev_project(client, docs=None, name="EV test", scope=("United States",), question=None):
     docs = docs or EV_DOCS
-    pid = client.post("/api/projects", json={"name": name, "scope": list(scope), "question": question or EV_QUESTION}).json()["id"]
+    pid = client.post("/api/projects", json={"name": name, "scope": list(scope), "question": question or EV_QUESTION, "allowDuplicateName": True}).json()["id"]
     for name, (pub, region, text) in docs.items():
         r = client.post(f"/api/projects/{pid}/sources", files=[("files", (name, text.encode(), "text/markdown"))])
         assert r.status_code == 201, r.text

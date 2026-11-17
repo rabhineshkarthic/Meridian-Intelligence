@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app import archive, auth, config, db
-from app.view import build_project, project_summary, slug_code
+from app.view import build_project, name_key, project_summary, slug_code
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -24,6 +24,8 @@ class ProjectIn(BaseModel):
     scope: list[str] = Field(default_factory=list, max_length=12)
     dueDate: str = Field(default="", max_length=20)
     question: str | None = Field(default=None, max_length=1000)
+    # A name already used by another project is refused unless the analyst confirms a separate project is intended.
+    allowDuplicateName: bool = False
 
 
 class ProjectPatch(BaseModel):
@@ -95,7 +97,16 @@ def create_project(body: ProjectIn, request: Request) -> dict:
             owned = conn.execute("SELECT COUNT(*) FROM projects WHERE owner_id=?", (owner_id,)).fetchone()[0]
             if owned >= s.max_projects_per_user:
                 raise HTTPException(429, f"You can have at most {s.max_projects_per_user} projects in the demo. Delete one to create another.")
+        same = [db.row(r) for r in conn.execute("SELECT * FROM projects ORDER BY created_at") if name_key(r["name"]) == name_key(body.name)
+                and (s.team_workspace or not s.friends_mode or r["owner_id"] == owner_id)]
+        if same and not body.allowDuplicateName:
+            where = ", ".join(f"{p['code']}, created {p['created_at'][:10]}" for p in same)
+            raise HTTPException(409, f"A project named “{body.name.strip()}” already exists ({where}). "
+                                     "Select it to add this analysis to it, or confirm that you want a separate project.")
+        codes = {r[0] for r in conn.execute("SELECT code FROM projects")}
         n = conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] + 1
+        while not body.code and slug_code(body.name, n) in codes:  # deleted projects free a count, never a code still in use
+            n += 1
         conn.execute(
             """INSERT INTO projects (id, name, short_name, code, client, objective, owner, scope, due_date, status, created_at, updated_at)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",

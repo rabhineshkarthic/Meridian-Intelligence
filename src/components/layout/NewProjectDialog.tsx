@@ -2,28 +2,33 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Loader2, X } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useWorkspace } from '@/state/workspace'
+import { shortDate, useWorkspace } from '@/state/workspace'
+import { nameKey } from '@/components/shared/ProjectPicker'
 import { Button, Input } from '@/components/ui/primitives'
 
 /** Creates an empty live project, independent of the synthetic demonstration data. */
 export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { createProject, backend } = useWorkspace()
+  const { createProject, backend, projects, setProjectId } = useWorkspace()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [client, setClient] = useState('')
   const [objective, setObjective] = useState('')
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
+  const [separate, setSeparate] = useState(false)
+  // A name already in use: offer the existing project, and create a separate one only on explicit confirmation.
+  const twins = name.trim().length >= 2 ? projects.filter((p) => p.mode === 'live' && nameKey(p.name) === nameKey(name)) : []
 
   const submit = async () => {
     setBusy(true)
     try {
-      await createProject({ name: name.trim(), client: client.trim(), objective: objective.trim(), question: question.trim() || undefined })
+      await createProject({ name: name.trim(), client: client.trim(), objective: objective.trim(), question: question.trim() || undefined, allowDuplicateName: twins.length > 0 && separate })
       onOpenChange(false)
       setName('')
       setClient('')
       setObjective('')
       setQuestion('')
+      setSeparate(false)
       navigate('/sources')
     } catch {
       /* surfaced as a notice */
@@ -51,8 +56,36 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             {backend.online === false && <p className="rounded-md bg-[#FBEEF3] p-2.5 text-xs text-[#9C3A5E]">The backend is not running, so projects cannot be created.</p>}
             <label className="block">
               <span className="eyebrow">Project name</span>
-              <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Nordic heat pump competition" className="mt-1.5" />
+              <Input autoFocus value={name} onChange={(e) => {
+                  setName(e.target.value)
+                  setSeparate(false)
+                }} placeholder="e.g. Nordic heat pump competition" className="mt-1.5" />
             </label>
+            {twins.length > 0 && (
+              <div className="rounded-md border border-[#F0DDB4] bg-[#FBF3E3] p-2.5 text-xs text-[#8A5D0A]" data-duplicate-warning>
+                <p>A project with this name already exists. Open it instead to add documents and analyses to it:</p>
+                <ul className="mt-1 space-y-0.5">
+                  {twins.map((p) => (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        className="font-medium underline"
+                        onClick={() => {
+                          setProjectId(p.id)
+                          onOpenChange(false)
+                        }}
+                      >
+                        {p.code} · created {p.createdAt ? shortDate(p.createdAt) : '—'} · {p.analyses ?? 0} analyses
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <label className="mt-1.5 flex items-start gap-2 text-ink-700">
+                  <input type="checkbox" className="mt-0.5 accent-[#14917F]" checked={separate} onChange={(e) => setSeparate(e.target.checked)} />
+                  I want a separate new project with the same name.
+                </label>
+              </div>
+            )}
             <label className="block">
               <span className="eyebrow">Client (optional)</span>
               <Input value={client} onChange={(e) => setClient(e.target.value)} placeholder="Who the brief is for" className="mt-1.5" />
@@ -70,7 +103,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             <Dialog.Close asChild>
               <Button variant="ghost">Cancel</Button>
             </Dialog.Close>
-            <Button variant="primary" disabled={busy || name.trim().length < 2 || backend.online === false} onClick={submit}>
+            <Button variant="primary" disabled={busy || name.trim().length < 2 || backend.online === false || (twins.length > 0 && !separate)} onClick={submit}>
               {busy && <Loader2 className="animate-spin" />} Create project
             </Button>
           </div>

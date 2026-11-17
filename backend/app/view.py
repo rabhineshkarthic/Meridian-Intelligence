@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -115,7 +116,8 @@ def project_summary(conn, p: dict) -> dict:
     return {
         "id": p["id"], "name": p["name"], "shortName": p["short_name"], "code": p["code"], "status": p["status"],
         "objective": p["objective"], "updated": fmt_datetime(p["updated_at"]), "sourceCount": n_sources,
-        "lastRun": run_public(dict(last)) if last else None, "createdBy": p.get("owner") or "",
+        "lastRun": run_public(dict(last)) if last else None, "createdBy": p.get("owner") or "", "createdAt": p.get("created_at") or "",
+        "analyses": conn.execute("SELECT COUNT(*) FROM runs WHERE project_id=? AND status='completed'", (p["id"],)).fetchone()[0],
     }
 
 
@@ -457,6 +459,13 @@ def _workflow_completeness(analysis: dict) -> dict:
     summary = ("Every relevant module completed." if not missing and not limited else
                "Incomplete: " + ", ".join(missing) + "." if missing else "All modules ran; some have limitations or insufficient evidence: " + ", ".join(limited) + ".")
     return {"categories": rows, "stages": [], "missing": missing, "summary": summary, "workflow": True, "outcome": wf["outcome"]}
+
+
+def name_key(name: str) -> str:
+    """Comparison form of a project name (case, spacing and dash style ignored). Used only to warn about duplicate
+    names: a project's identity is always its ID."""
+    s = unicodedata.normalize("NFKC", name or "").casefold()
+    return re.sub(r"\s+", " ", re.sub(r"[\u2010-\u2015\u2212-]", "-", s)).strip()
 
 
 def slug_code(name: str, n: int) -> str:

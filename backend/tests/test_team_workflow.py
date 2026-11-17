@@ -30,7 +30,7 @@ def team(env, monkeypatch):
 
 
 def ev_team_project(c):
-    pid = c.post("/api/projects", json={"name": "EV team", "scope": ["United States"], "question": EV_QUESTION}).json()["id"]
+    pid = c.post("/api/projects", json={"name": "EV team", "scope": ["United States"], "question": EV_QUESTION, "allowDuplicateName": True}).json()["id"]
     ids = []
     for name, (pub, region, text) in EV_DOCS.items():
         r = c.post(f"/api/projects/{pid}/sources", files=[("files", (name, text.encode(), "text/markdown"))])

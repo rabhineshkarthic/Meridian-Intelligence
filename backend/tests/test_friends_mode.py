@@ -85,7 +85,7 @@ def login(code: str) -> TestClient:
 
 
 def new_project(c: TestClient, name: str = "Heat pumps") -> tuple[str, list[str]]:
-    pid = c.post("/api/projects", json={"name": name, "question": QUESTION}).json()["id"]
+    pid = c.post("/api/projects", json={"name": name, "question": QUESTION, "allowDuplicateName": True}).json()["id"]
     files = [("files", (n, (SAMPLES / n).read_bytes(), "application/octet-stream")) for n in SAMPLE_DOCS]
     ids = [s["id"] for s in c.post(f"/api/projects/{pid}/sources", files=files).json()["accepted"]]
     assert len(ids) == 3

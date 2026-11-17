@@ -234,3 +234,29 @@ def test_deleting_a_project_removes_its_analyses_but_keeps_spending_records(wf):
         assert conn.execute("SELECT COUNT(*) FROM synthesis_sources WHERE run_id=?", (r["id"],)).fetchone()[0] == 0
         assert tuple(conn.execute("SELECT COUNT(*), SUM(amount_usd) FROM spend_ledger").fetchone()) == tuple(spent)  # the budget still counts it
     assert client.get(f"/api/projects/{pid}").status_code == 404
+
+
+def test_project_identity_is_its_id_never_its_name(wf):
+    """Same-named projects stay separate: a second one needs explicit confirmation and gets its own code; analyses of one
+    are never combined with the other's, and each project lists only its own analyses."""
+    client, make = wf
+    m, pid, ids, runs = setup(client, make, areas=(["consumer"], ["pricing"]))
+    name = client.get(f"/api/projects/{pid}").json()["name"]
+    for variant in (name, f"  {name.upper()} ", name.replace("-", "—")):
+        r = client.post("/api/projects", json={"name": variant})
+        assert r.status_code == 409 and "already exists" in r.json()["detail"], r.text
+    twin, twin_ids = ev_project(client)  # the shared helper confirms the duplicate explicitly
+    assert twin != pid
+    other = run(client, twin, twin_ids, ["product"])[0]
+    summaries = {p["id"]: p for p in client.get("/api/projects").json()}
+    assert summaries[pid]["name"] == summaries[twin]["name"] and summaries[pid]["code"] != summaries[twin]["code"]
+    assert summaries[pid]["analyses"] == 2 and summaries[twin]["analyses"] == 1 and summaries[twin]["createdAt"]
+    listed = {a["runId"] for a in client.get(f"/api/projects/{pid}/synthesis/candidates").json()["analyses"]}
+    assert listed == {x["id"] for x in runs} and other["id"] not in listed
+    r = client.post(f"/api/projects/{pid}/synthesis/plan", json={"runIds": [runs[0]["id"], other["id"]]})
+    assert r.status_code == 422 and "other projects" in r.json()["detail"]
+    r, _ = synth(client, pid, [x["id"] for x in runs])
+    from app import db
+
+    with db.connect() as conn:  # the Grand Synthesis is saved in the same project as the analyses it combines
+        assert conn.execute("SELECT project_id FROM runs WHERE id=?", (r["id"],)).fetchone()[0] == pid

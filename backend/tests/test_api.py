@@ -20,7 +20,7 @@ QUESTION = "How is competition in Nordic and German heat pumps changing, and wha
 
 
 def new_project(client, name="Heat pump competition"):
-    r = client.post("/api/projects", json={"name": name, "owner": "Test Analyst", "question": QUESTION})
+    r = client.post("/api/projects", json={"name": name, "owner": "Test Analyst", "question": QUESTION, "allowDuplicateName": True})
     assert r.status_code == 201, r.text
     return r.json()
 

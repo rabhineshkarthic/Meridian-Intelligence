@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { Button, Panel } from '@/components/ui/primitives'
 import { ScopeBox } from '@/components/visual/workflow'
+import { ProjectPicker } from '@/components/shared/ProjectPicker'
 
 const usd = (n: number | null | undefined, d = 4) => (n == null ? '—' : `$${n.toFixed(d)}`)
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`)
@@ -53,9 +54,10 @@ export default function CombineAnalyses() {
   const legacyPicked = chosen.some((a) => a.legacy)
 
   if (!isLive)
-    return <Shell><p className="text-sm text-ink-600">Open a live project to combine its analyses. Demonstration projects cannot be combined.</p></Shell>
+    return <Shell><p className="text-sm text-ink-600">Select a project above to combine its analyses. Demonstration projects cannot be combined.</p></Shell>
   if (error) return <Shell><p className="text-sm text-signal-rose">{error}</p></Shell>
   if (!list) return <Shell><Loader2 className="size-4 animate-spin text-ink-400" /></Shell>
+  const eligible = list.filter((a) => a.eligible).map((a) => a.runId)
 
   const review = async () => {
     setLoading(true)
@@ -86,11 +88,20 @@ export default function CombineAnalyses() {
     <Shell>
       <Panel className="p-4">
         <div className="flex items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ink-900">1 · Choose completed analyses of “{project.name}”</h2>
-          <span className="text-xs text-ink-500">{picked.length} selected</span>
+          <h2 className="text-sm font-semibold text-ink-900">2 · Choose completed analyses of “{project.name}” <span className="font-mono text-xs font-normal text-ink-500">· {project.code}</span></h2>
+          <span className="flex items-center gap-3 text-xs text-ink-500">
+            {eligible.length > 1 && !readOnly && (
+              <button type="button" className="font-medium text-accent-700 hover:underline" data-select-all-eligible
+                onClick={() => setPicked(picked.length === eligible.length ? [] : eligible)}>
+                {picked.length === eligible.length ? 'Clear' : `Select all ${eligible.length} eligible`}
+              </button>
+            )}
+            {picked.length} selected
+          </span>
         </div>
         <p className="mt-0.5 text-xs text-ink-500">
-          Only analyses of this project can be combined. Unfinished, failed and earlier Grand Synthesis runs are excluded, with the reason shown.
+          Only analyses saved in this project (ID <span className="font-mono">{project.id}</span>) are listed and can be combined; analyses of other projects, even with the same
+          name, never are. Unfinished, failed and earlier Grand Synthesis runs are excluded, with the reason shown.
         </p>
         <ul className="mt-3 space-y-1.5" data-candidates>
           {list.length === 0 && <li className="text-sm text-ink-500">This project has no analyses yet.</li>}
@@ -111,6 +122,9 @@ export default function CombineAnalyses() {
                       <span className="font-mono font-semibold text-ink-800">{a.label}</span>
                       <span className="font-medium text-ink-900">{a.kind === 'synthesis' ? 'Grand Synthesis' : a.focus.length ? a.focus.join(' · ') : 'Full analysis (earlier version)'}</span>
                       <span className="text-ink-500">{day(a.completedAt)}</span>
+                      <span className={cn('rounded border px-1.5 py-px text-[10.5px] font-medium', a.status === 'completed' ? 'border-accent-200 bg-accent-50 text-accent-700' : 'border-line bg-canvas text-ink-600')} data-candidate-status>
+                        {a.status === 'completed' ? (a.outcome === 'incomplete' ? 'Completed · partly' : 'Completed') : a.status === 'failed' ? 'Failed' : a.status === 'running' || a.status === 'queued' ? 'Running' : a.status}
+                      </span>
                       {a.eligible && <span className="text-ink-500">{a.findings} verified findings{a.competitors ? ` · ${a.competitors} companies` : ''}</span>}
                     </span>
                     <span className="mt-0.5 block truncate text-ink-600" title={a.question}>{a.question}</span>
@@ -146,7 +160,7 @@ export default function CombineAnalyses() {
       {plan && (
         <Panel className="mt-5 overflow-hidden" data-synthesis-plan>
           <div className="border-b border-line-soft px-4 py-3">
-            <h2 className="text-sm font-semibold text-ink-900">2 · Synthesis plan · nothing has been sent</h2>
+            <h2 className="text-sm font-semibold text-ink-900">3 · Synthesis plan · nothing has been sent</h2>
             <p className="mt-0.5 text-xs text-ink-500">
               {plan.importedFindings} verified findings from {plan.synthesis?.sources.length} analyses, re-checked against the documents
               {plan.synthesis?.duplicatesMerged ? `; ${plan.synthesis.duplicatesMerged} duplicates merged and counted once` : ''}. The original analyses are not re-run or changed.
@@ -213,7 +227,7 @@ export default function CombineAnalyses() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { project } = useWorkspace()
+  const { project, isLive, setProjectId, activeRun } = useWorkspace()
   return (
     <div className="min-h-full bg-paper">
       <div className="border-b border-line bg-white">
@@ -226,7 +240,20 @@ function Shell({ children }: { children: React.ReactNode }) {
           </p>
         </div>
       </div>
-      <div className="mx-auto max-w-[920px] px-4 py-6 sm:px-6">{children}</div>
+      <div className="mx-auto max-w-[920px] px-4 py-6 sm:px-6">
+        <Panel className="mb-5 p-4" data-combine-project>
+          <h2 className="text-sm font-semibold text-ink-900">1 · Select the project</h2>
+          <p className="mb-2 mt-0.5 text-xs text-ink-500">The Grand Synthesis combines analyses of this one project and is saved in it.</p>
+          <ProjectPicker
+            allowCreate={false}
+            disabled={!!activeRun}
+            placeholder="Search projects by name, code or ID"
+            value={isLive ? { kind: 'existing', id: project.id } : null}
+            onChange={(c) => c?.kind === 'existing' && setProjectId(c.id)}
+          />
+        </Panel>
+        {children}
+      </div>
     </div>
   )
 }

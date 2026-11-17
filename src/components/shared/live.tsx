@@ -289,11 +289,12 @@ function AllowanceLine({ a }: { a: Allowance }) {
   )
 }
 
-/** Sources chosen for the next analysis: every readable source by default; new uploads join, removed ones drop out. */
-export function useSourceSelection() {
+/** Sources chosen for the next analysis: every readable source by default (or `initial`); new uploads join, removed ones
+ *  drop out. */
+export function useSourceSelection(initial?: string[]) {
   const { project } = useWorkspace()
   const readable = project.sources.filter((s) => s.status === 'Processed' || s.status === 'Partial')
-  const [selected, setSelected] = useState<string[]>(() => readable.map((s) => s.id))
+  const [selected, setSelected] = useState<string[]>(() => readable.filter((s) => !initial || initial.includes(s.id)).map((s) => s.id))
   const known = useRef(new Set(readable.map((s) => s.id)))
   useEffect(() => {
     const fresh = readable.filter((s) => !known.current.has(s.id)).map((s) => s.id)
@@ -305,15 +306,20 @@ export function useSourceSelection() {
 }
 
 /** Runs an analysis. Pass `selection` (from useSourceSelection) when the page shows its own source picker. */
-export function AnalysisPanel({ selection, initialFocus }: { selection?: ReturnType<typeof useSourceSelection>; initialFocus?: string[] } = {}) {
+export function AnalysisPanel({
+  selection,
+  initialFocus,
+  initialQuestionId,
+  initialSources,
+}: { selection?: ReturnType<typeof useSourceSelection>; initialFocus?: string[]; initialQuestionId?: string; initialSources?: string[] } = {}) {
   const { project, backend, runAnalysis, activeRun } = useWorkspace()
   const { auth } = useAuth()
   const friends = auth.mode === 'friends'
   const allowance = useAllowance(friends, activeRun?.id ?? 'idle')
   const cfg = backend.config
-  const own = useSourceSelection()
+  const own = useSourceSelection(initialSources)
   const { readable, selected, setSelected } = selection ?? own
-  const [questionId, setQuestionId] = useState<string>(project.researchQuestions[0]?.id ?? '')
+  const [questionId, setQuestionId] = useState<string>(initialQuestionId ?? project.researchQuestions[0]?.id ?? '')
   const [model, setModel] = useState<string>(cfg?.defaultModel ?? '')
   const [provider, setProvider] = useState<'anthropic' | 'mock'>(cfg?.aiConfigured || !cfg?.mockAllowed ? 'anthropic' : 'mock')
   const [force, setForce] = useState(false)
@@ -381,6 +387,9 @@ export function AnalysisPanel({ selection, initialFocus }: { selection?: ReturnT
   return (
     <div className="space-y-4">
       {friends && allowance && <AllowanceLine a={allowance} />}
+      <div className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink-600" data-analysis-project={project.id}>
+        Saved in project <span className="font-semibold text-ink-900">{project.name}</span> <span className="font-mono">· {project.code}</span>
+      </div>
       {!cfg?.aiConfigured && (
         <div className="flex gap-2 rounded-md border border-[#F0DDB4] bg-[#FBF3E3] p-3 text-xs leading-relaxed text-[#8A5D0A]">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

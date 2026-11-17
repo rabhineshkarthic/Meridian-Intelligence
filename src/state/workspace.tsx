@@ -28,6 +28,9 @@ export interface ProjectEntry {
   detail: string
   /** Team workspace: who created the project. */
   createdBy?: string
+  /** Live projects: ISO creation time and completed analyses, shown to tell apart projects that share a name. */
+  createdAt?: string
+  analyses?: number
 }
 
 export interface Launch {
@@ -69,6 +72,9 @@ interface WorkspaceState {
   editQuestion: (qid: string, question: string) => Promise<void>
   deleteQuestion: (qid: string) => Promise<void>
   createProject: (body: NewProject) => Promise<string>
+  /** Opens an existing live project for a new analysis (its latest state, writable) and returns the ID of the research
+   *  question, reusing an identical question already in the project. */
+  openForAnalysis: (projectId: string, question: string) => Promise<string>
   updateProject: (patch: Partial<NewProject> & { status?: Project['status'] }) => Promise<void>
   /** Deletes a project (default: the open one) with its documents, analyses and reviews; the spending ledger is kept. */
   deleteProject: (id?: string) => Promise<void>
@@ -108,6 +114,12 @@ function nowLabel() {
 function isoLabel(iso: string) {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** "17 Nov 2026": the creation date shown beside a project name. */
+export function shortDate(iso: string) {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 interface Persisted {
@@ -286,8 +298,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     () => [
       ...summaries.map<ProjectEntry>((s) => ({
         id: s.id, name: s.name, shortName: s.shortName, code: s.code, status: s.status, mode: 'live', dueDate: '', sourceCount: s.sourceCount,
-        findingCount: null, createdBy: s.createdBy,
-        detail: `${s.sourceCount} sources · ${s.lastRun ? `${s.lastRun.label} ${s.lastRun.isMock ? 'mock' : s.lastRun.modelLabel}` : 'not analysed'}`,
+        findingCount: null, createdBy: s.createdBy, createdAt: s.createdAt, analyses: s.analyses,
+        detail: `${s.code} · ${s.createdAt ? `created ${shortDate(s.createdAt)} · ` : ''}${s.sourceCount} sources · ${s.analyses != null ? `${s.analyses} ${s.analyses === 1 ? 'analysis' : 'analyses'}` : s.lastRun ? s.lastRun.label : 'not analysed'}`,
       })),
       ...demoProjects.map<ProjectEntry>((p) => ({
         id: p.id, name: p.name, shortName: p.shortName, code: p.code, status: p.status, mode: 'synthetic', dueDate: p.dueDate,
@@ -443,6 +455,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [applyLive, guard, refreshProjects],
   )
 
+  const openForAnalysis = useCallback(
+    async (id: string, question: string) => {
+      setChosen(true)
+      setActiveRun(null)
+      view(null)
+      setProjectIdState(id)
+      const same = (q: { question: string }) => q.question.trim().toLowerCase() === question.trim().toLowerCase()
+      const current = await guard(() => loadLive(id))
+      const have = current.researchQuestions.find(same)
+      if (have) return have.id
+      const p = await guard(() => api.addQuestion(id, question, ANALYST))
+      applyLive(p)
+      return (p.researchQuestions.find(same) ?? p.researchQuestions[p.researchQuestions.length - 1]).id
+    },
+    [guard, loadLive, applyLive],
+  )
+
   const updateProject = useCallback(
     async (patch: Partial<NewProject> & { status?: Project['status'] }) => {
       applyLive(await write(projectId, () => api.updateProject(projectId, patch)))
@@ -595,6 +624,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     editQuestion,
     deleteQuestion,
     createProject,
+    openForAnalysis,
     updateProject,
     deleteProject,
     uploadSources,

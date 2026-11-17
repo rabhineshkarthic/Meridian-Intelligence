@@ -17,6 +17,7 @@ import { AnalysisPanel } from '@/components/shared/live'
 import { useAuth } from '@/components/layout/AuthGate'
 import { DossierCard, useOpenDossier } from './Library'
 import { FOCUS_AREAS, orderFocus } from '@/lib/focus'
+import { choiceReady, ProjectPicker, type ProjectChoice } from '@/components/shared/ProjectPicker'
 
 const FOCUS = FOCUS_AREAS
 const FALLBACK_ACCEPT = ['.pdf', '.docx', '.txt', '.md', '.markdown']
@@ -27,25 +28,24 @@ export function missionQuestion(question: string, _focus?: string[]) {
   return question.trim()
 }
 
-function defaultName(question: string) {
-  const words = question.replace(/[?.!]+$/, '').split(/\s+/).filter(Boolean).slice(0, 7).join(' ')
-  return words.length > 60 ? `${words.slice(0, 57)}…` : words
-}
-
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
 /** Default page after sign-in: add evidence, define the research mission, then confirm the cost and run the analysis. */
 export default function Launchpad() {
-  const { backend, project, createProject, uploadSources } = useWorkspace()
+  const { backend, project, projects, createProject, openForAnalysis, uploadSources } = useWorkspace()
   const cfg = backend.config
   const [files, setFiles] = useState<File[]>([])
   const [refused, setRefused] = useState<{ name: string; reason: string }[]>([])
-  const [name, setName] = useState('')
+  // Every analysis belongs to one explicitly chosen project: an existing one (by its ID) or a new one.
+  const [choice, setChoice] = useState<ProjectChoice | null>(null)
   const [objective, setObjective] = useState('')
   const [question, setQuestion] = useState('')
   const [focus, setFocus] = useState<string[]>(FOCUS.map((f) => f.id))
   const [stage, setStage] = useState<'compose' | 'preparing' | 'ready'>('compose')
   const [rejected, setRejected] = useState<{ filename: string; error: string }[]>([])
+  // Files already in the chosen project (identical content): reused, not uploaded again.
+  const [reused, setReused] = useState<{ filename: string; id: string }[]>([])
+  const [target, setTarget] = useState<{ questionId?: string; sourceIds?: string[] }>({})
   const created = useRef<string | null>(null)
 
   const accept = cfg?.limits.accept?.length ? cfg.limits.accept : FALLBACK_ACCEPT
@@ -70,19 +70,35 @@ export default function Launchpad() {
   const fullQuestion = missionQuestion(question, focus)
   const offline = backend.online === false
   const demo = !!cfg?.demoMode
-  const canPrepare = stage === 'compose' && files.length > 0 && question.trim().length >= 8 && fullQuestion.length <= 1000 && focus.length > 0 && !offline && !demo
+  const existing = choice?.kind === 'existing' ? projects.find((p) => p.id === choice.id) ?? null : null
+  const hasEvidence = files.length > 0 || (existing?.sourceCount ?? 0) > 0
+  const canPrepare =
+    stage === 'compose' && hasEvidence && choiceReady(choice, projects) && question.trim().length >= 8 && fullQuestion.length <= 1000 && focus.length > 0 && !offline && !demo
 
   const prepare = async () => {
+    if (!choice) return
     setStage('preparing')
     try {
-      // Created once: if the upload fails, trying again adds the documents to the same project.
-      created.current ??= await createProject({
-        name: (name.trim() || defaultName(question)).slice(0, 120),
-        objective: objective.trim(),
-        question: fullQuestion,
-      })
-      const res = await uploadSources(files, created.current)
-      setRejected(res.rejected)
+      let questionId: string | undefined
+      if (choice.kind === 'existing') {
+        // The analysis is saved under the chosen project's ID; an identical research question already there is reused.
+        questionId = await openForAnalysis(choice.id, fullQuestion)
+        created.current = choice.id
+      } else {
+        // Created once: if the upload fails, trying again adds the documents to the same project.
+        created.current ??= await createProject({
+          name: choice.name.trim().slice(0, 120),
+          objective: objective.trim(),
+          question: fullQuestion,
+          allowDuplicateName: choice.confirmedDuplicate,
+        })
+      }
+      const res = files.length ? await uploadSources(files, created.current) : { accepted: [], rejected: [] }
+      const same = res.rejected.map((r) => ({ filename: r.filename, id: /Identical file already uploaded as (D\d+)/.exec(r.error)?.[1] ?? '' })).filter((r) => r.id)
+      setReused(same)
+      setRejected(res.rejected.filter((r) => !same.some((x) => x.filename === r.filename)))
+      // This analysis reads the documents added here (new or already in the project); with none added, every document.
+      setTarget({ questionId, sourceIds: files.length ? [...res.accepted.map((a) => a.id), ...same.map((r) => r.id)] : undefined })
       setStage('ready')
     } catch {
       setStage('compose') // the reason is shown as a notice
@@ -110,6 +126,12 @@ export default function Launchpad() {
 
         <div className="grid gap-5 lg:grid-cols-[1.05fr_1fr]">
           <StudioCard n="01" title="Evidence" subtitle="The documents Meridian Intelligence reads and cites. Nothing is sent to the AI until you confirm the cost.">
+            {existing && existing.sourceCount > 0 && (
+              <p className="mb-3 rounded-lg border border-paper-line bg-paper/70 px-3 py-2 text-xs text-paper-ink" data-existing-documents>
+                <span className="font-medium text-navy-900">{existing.code}</span> already holds {existing.sourceCount} documents. Add more here (optional): files already in the project are
+                reused, not uploaded twice. With none added, the analysis can read the project's documents.
+              </p>
+            )}
             <DropZone disabled={stage !== 'compose' || offline || demo} onFiles={addFiles} accept={accept.join(',')} maxMb={maxMb} />
             {refused.length > 0 && (
               <ul className="mt-3 space-y-1">
@@ -120,11 +142,20 @@ export default function Launchpad() {
                 ))}
               </ul>
             )}
-            <EvidenceList files={files} stage={stage} rejected={rejected} onRemove={(f) => setFiles((l) => l.filter((x) => x !== f))} />
+            <EvidenceList files={files} stage={stage} rejected={rejected} reused={reused} onRemove={(f) => setFiles((l) => l.filter((x) => x !== f))} />
           </StudioCard>
 
           <StudioCard n="02" title="Research Mission" subtitle="What the client needs to decide, and the question the analysis must answer.">
             <div className="space-y-4">
+              <div data-project-field>
+                <div className="eyebrow text-paper-ink">Project</div>
+                <p className="mt-1 text-[11px] leading-snug text-paper-ink">
+                  Select an existing project to add this analysis to it, or type a name to create a new one. Analyses of one project can later be combined into a Grand Synthesis.
+                </p>
+                <div className="mt-2">
+                  <ProjectPicker value={choice} onChange={setChoice} disabled={stage !== 'compose'} />
+                </div>
+              </div>
               <Field label="Research question" hint="The analysis answers this question from your documents only.">
                 <textarea
                   value={question}
@@ -171,14 +202,11 @@ export default function Launchpad() {
                   })}
                 </div>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Project name (optional)">
-                  <input value={name} onChange={(e) => setName(e.target.value)} disabled={stage !== 'compose'} placeholder={question ? defaultName(question) : 'e.g. Nordic heat pumps'} className={cn(fieldCls, 'h-10 py-0')} />
-                </Field>
-                <Field label="Objective (optional)">
+              {choice?.kind === 'new' && (
+                <Field label="Objective of the new project (optional)">
                   <input value={objective} onChange={(e) => setObjective(e.target.value)} disabled={stage !== 'compose'} placeholder="The decision this supports" className={cn(fieldCls, 'h-10 py-0')} />
                 </Field>
-              </div>
+              )}
             </div>
           </StudioCard>
         </div>
@@ -187,10 +215,15 @@ export default function Launchpad() {
           <div className="mt-5 flex flex-col gap-3 rounded-xl border border-navy-800 bg-navy-900 px-5 py-4 text-white shadow-pop sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 text-sm">
               <div className="font-medium">
-                {files.length} {files.length === 1 ? 'document' : 'documents'} · {focus.length} focus {focus.length === 1 ? 'area' : 'areas'}
+                {choice ? (existing ? `${existing.name} (${existing.code})` : choice.kind === 'new' ? `New project “${choice.name}”` : 'Project') : 'No project selected'} · {files.length}{' '}
+                {files.length === 1 ? 'document' : 'documents'} · {focus.length} focus {focus.length === 1 ? 'area' : 'areas'}
               </div>
               <div className="mt-0.5 text-xs text-navy-300">
-                {files.length === 0
+                {!choice
+                  ? 'Select an existing project or type a name to create one.'
+                  : !choiceReady(choice, projects)
+                    ? 'A project with this name already exists: select it, or confirm that you want a separate project.'
+                  : !hasEvidence
                   ? 'Add at least one document to begin.'
                   : focus.length === 0
                     ? 'Select at least one focus area.'
@@ -215,7 +248,11 @@ export default function Launchpad() {
             <StudioCard n="03" title="Confirm and run" subtitle="Your project and documents are saved. Review the exact cost, then run the analysis. The dossier opens when it is ready.">
               <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr]">
                 <div>
-                  <div className="eyebrow text-paper-ink">Mission</div>
+                  <div className="eyebrow text-paper-ink">Project</div>
+                  <p className="mt-1 text-sm font-semibold text-navy-900" data-launch-project={project.id}>
+                    {project.name} <span className="font-mono text-xs font-normal text-paper-ink">· {project.code}</span>
+                  </p>
+                  <div className="eyebrow mt-4 text-paper-ink">Mission</div>
                   <p className="mt-1.5 font-serif text-[15px] leading-snug text-navy-900">{fullQuestion}</p>
                   <div className="eyebrow mt-4 text-paper-ink">Focus areas</div>
                   <p className="mt-1 text-sm text-navy-900">{FOCUS.filter((f) => focus.includes(f.id)).map((f) => f.label).join(' · ')}</p>
@@ -235,6 +272,11 @@ export default function Launchpad() {
                         </span>
                       </li>
                     ))}
+                    {reused.map((r) => (
+                      <li key={r.filename} className="flex items-start gap-2 text-sm text-paper-ink">
+                        <CircleCheck className="mt-0.5 size-4 shrink-0 text-accent-600" /> {r.filename}: already in this project as {r.id} (reused)
+                      </li>
+                    ))}
                     {rejected.map((r) => (
                       <li key={r.filename} className="flex items-start gap-2 text-sm text-signal-rose">
                         <CircleAlert className="mt-0.5 size-4 shrink-0" /> {r.filename}: {r.error}
@@ -246,7 +288,7 @@ export default function Launchpad() {
                   </Link>
                 </div>
                 <div className="rounded-lg border border-line bg-white p-4">
-                  <AnalysisPanel initialFocus={orderFocus(focus)} />
+                  <AnalysisPanel initialFocus={orderFocus(focus)} initialQuestionId={target.questionId} initialSources={target.sourceIds} />
                 </div>
               </div>
             </StudioCard>
@@ -365,7 +407,7 @@ function DropZone({ disabled, onFiles, accept, maxMb }: { disabled: boolean; onF
   )
 }
 
-function EvidenceList({ files, stage, rejected, onRemove }: { files: File[]; stage: string; rejected: { filename: string }[]; onRemove: (f: File) => void }) {
+function EvidenceList({ files, stage, rejected, reused, onRemove }: { files: File[]; stage: string; rejected: { filename: string }[]; reused: { filename: string; id: string }[]; onRemove: (f: File) => void }) {
   if (!files.length) return null
   const total = files.reduce((a, f) => a + f.size, 0)
   return (
@@ -379,6 +421,7 @@ function EvidenceList({ files, stage, rejected, onRemove }: { files: File[]; sta
       <ul className="mt-2 divide-y divide-paper-line rounded-lg border border-paper-line bg-white">
         {files.map((f) => {
           const failed = rejected.some((r) => r.filename === f.name)
+          const same = reused.find((r) => r.filename === f.name)
           return (
             <li key={`${f.name}:${f.size}`} className="flex items-center gap-3 px-3 py-2.5">
               <FileText className="size-4 shrink-0 text-navy-500" />
@@ -386,7 +429,7 @@ function EvidenceList({ files, stage, rejected, onRemove }: { files: File[]; sta
                 <div className="truncate text-sm text-ink-900">{f.name}</div>
                 <div className="text-[11px] text-paper-ink">
                   {f.name.slice(f.name.lastIndexOf('.') + 1).toUpperCase()} · {kb(f.size)} ·{' '}
-                  {stage === 'compose' ? 'Ready to upload' : stage === 'preparing' ? 'Uploading and extracting…' : failed ? 'Not added' : 'Uploaded'}
+                  {stage === 'compose' ? 'Ready to upload' : stage === 'preparing' ? 'Uploading and extracting…' : failed ? 'Not added' : same ? `Already in the project as ${same.id}` : 'Uploaded'}
                 </div>
               </div>
               {stage === 'compose' ? (

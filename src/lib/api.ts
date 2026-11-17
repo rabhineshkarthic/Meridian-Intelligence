@@ -236,6 +236,10 @@ export interface ProjectSummary {
   lastRun: RunInfo | null
   /** Team workspace: the member who created the project. */
   createdBy?: string
+  /** ISO creation time: tells apart projects that share a name. */
+  createdAt?: string
+  /** Completed analyses saved in the project (Grand Synthesis runs included). */
+  analyses?: number
 }
 
 export interface ReviewRecord {
@@ -259,6 +263,8 @@ export interface NewProject {
   scope?: string[]
   dueDate?: string
   question?: string
+  /** Set only after the analyst confirms that a separate project with an existing name is intended (else 409). */
+  allowDuplicateName?: boolean
 }
 
 export interface AnalysisRequest {

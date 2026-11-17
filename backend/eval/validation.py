@@ -280,7 +280,7 @@ def _wait(client, run_id, timeout=60):
 
 
 def _project(client, sc) -> tuple[str, list[str]]:
-    pid = client.post("/api/projects", json={"name": sc["name"], "scope": sc["scope"], "question": sc["question"]}).json()["id"]
+    pid = client.post("/api/projects", json={"name": sc["name"], "scope": sc["scope"], "question": sc["question"], "allowDuplicateName": True}).json()["id"]
     ids = []
     for name, (pub, region, text) in sc["docs"].items():
         r = client.post(f"/api/projects/{pid}/sources", files=[("files", (name, text.encode(), "text/markdown"))])
