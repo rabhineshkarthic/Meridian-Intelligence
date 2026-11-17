@@ -74,7 +74,7 @@ class Redact(logging.Filter):
 
 
 def setup_logging() -> Path | None:
-    """Errors and warnings from MarketRadar (and uncaught request errors) to data_dir/logs/marketradar.log, rotated at
+    """Errors and warnings from Meridian Intelligence (and uncaught request errors) to data_dir/logs/marketradar.log, rotated at
     2 MB (5 files kept), owner-readable only. Idempotent."""
     log = logging.getLogger("marketradar")
     if any(getattr(h, "_marketradar", False) for h in log.handlers):
@@ -171,7 +171,7 @@ def verify(folder: Path) -> dict:
 
 
 def restore_test(folder: Path) -> dict:
-    """Restores the backup into a temporary folder, opens each database with MarketRadar's own read model and compares
+    """Restores the backup into a temporary folder, opens each database with Meridian Intelligence's own read model and compares
     row counts with the manifest. The live data is never touched."""
     from app import view
 

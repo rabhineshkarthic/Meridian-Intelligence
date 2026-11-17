@@ -20,8 +20,7 @@ import {
   Timer,
   Waypoints,
   Swords,
-  type LucideIcon,
-} from 'lucide-react'
+  type LucideIcon, Combine } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { cn, initials } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
@@ -51,7 +50,7 @@ export function Logo({ collapsed }: { collapsed?: boolean }) {
       </span>
       {!collapsed && (
         <div className="leading-none">
-          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-white">MarketRadar</div>
+          <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-white">Meridian Intelligence</div>
           <div className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-navy-400">Decision support</div>
         </div>
       )}
@@ -191,6 +190,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
         { to: '/sources', label: 'Source Integration', icon: FileStack },
         { to: '/analysis', label: 'Cross-Source Analysis', icon: GitCompareArrows },
         { to: '/brief', label: 'Intelligence Brief', icon: ScrollText },
+        { to: '/combine', label: 'Combine Analyses', icon: Combine },
         { to: '/library', label: 'Intelligence Library', icon: Library },
       ],
     },

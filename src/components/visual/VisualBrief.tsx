@@ -31,7 +31,7 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
     <article data-visual-brief className="min-w-0 flex-1 overflow-hidden rounded-sm bg-white shadow-[0_1px_3px_rgba(16,24,40,0.08),0_12px_32px_-12px_rgba(16,24,40,0.14)] print:hidden">
       <header className="relative bg-navy-900 px-6 pb-8 pt-7 text-white sm:px-10">
         <div className="flex flex-wrap items-center justify-between gap-3 text-[10.5px] font-medium uppercase tracking-[0.16em] text-navy-300">
-          <span>MarketRadar · Executive visual brief</span>
+          <span>Meridian Intelligence · Executive visual brief</span>
           <span>{project.code}</span>
         </div>
         <h1 className="mt-5 max-w-[760px] text-[15px] font-semibold leading-snug text-navy-300">{project.name}</h1>
@@ -52,6 +52,21 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
             </div>
           ))}
         </dl>
+        {(project.workflow?.scope || project.workflow?.synthesis) && (
+          <p className="mt-3 text-[11.5px] text-navy-300" data-visual-scope>
+            {project.workflow?.synthesis && (
+              <span className="font-semibold text-white">
+                Grand Synthesis of {project.workflow.synthesis.sources.map((x) => `${x.alias} (${x.runLabel})`).join(', ')} ·{' '}
+              </span>
+            )}
+            {project.workflow?.scope && (
+              <>
+                Assessed: <span className="text-white">{project.workflow.scope.selected.map((f) => f.label).join(' · ')}</span>
+                {project.workflow.scope.notSelected.length > 0 && <> · Not assessed (not selected): {project.workflow.scope.notSelected.map((f) => f.label).join(', ')}</>}
+              </>
+            )}
+          </p>
+        )}
         <div className="absolute bottom-0 left-6 h-[3px] w-16 translate-y-1/2 bg-accent-400 sm:left-10" />
       </header>
       <div className="border-b border-line bg-canvas px-6 py-2.5 text-[11.5px] leading-relaxed text-ink-600 sm:px-10">{statusNote}</div>

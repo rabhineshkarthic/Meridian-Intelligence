@@ -30,7 +30,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [auth, setAuth] = useState<AuthState | null>(null)
   const [error, setError] = useState<string | null>(linkError)
   const [accessExpired, setAccessExpired] = useState(false)
-  // A session that ended while MarketRadar was open (inactivity, 24-hour limit or sign-out elsewhere).
+  // A session that ended while Meridian Intelligence was open (inactivity, 24-hour limit or sign-out elsewhere).
   const [ended, setEnded] = useState(false)
 
   const accept = (s: AuthState) => {
@@ -125,7 +125,7 @@ function Card({ children }: { children: ReactNode }) {
     <div className="flex min-h-[100dvh] items-center justify-center bg-navy-950 px-4 py-8">
       <div className="w-full max-w-[420px] rounded-xl border border-line bg-white p-6 shadow-xl">
         <div className="mb-5">
-          <div className="text-[15px] font-semibold text-ink-900">MarketRadar</div>
+          <div className="text-[15px] font-semibold text-ink-900">Meridian Intelligence</div>
           <div className="text-xs text-ink-500">Invite-only access</div>
         </div>
         {children}
@@ -143,7 +143,7 @@ function ConfirmEmailAgain() {
         <div>
           <div className="text-sm font-semibold text-ink-900">Please confirm your email again</div>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            For your security, MarketRadar asks you to confirm your email every few hours. Your projects and analyses are safe.
+            For your security, Meridian Intelligence asks you to confirm your email every few hours. Your projects and analyses are safe.
           </p>
         </div>
       </div>
@@ -151,13 +151,13 @@ function ConfirmEmailAgain() {
         Confirm my email
       </Button>
       <p className="mt-4 text-xs leading-relaxed text-ink-500">
-        You'll get a new 6-digit code by email, and MarketRadar opens again where you left off.
+        You'll get a new 6-digit code by email, and Meridian Intelligence opens again where you left off.
       </p>
     </Card>
   )
 }
 
-/** Shown only when a friend opens MarketRadar without a valid session. Sign-in itself happens by opening the personal link. */
+/** Shown only when a friend opens Meridian Intelligence without a valid session. Sign-in itself happens by opening the personal link. */
 function SignIn({ error, email, ended }: { error: string | null; email?: boolean; ended?: boolean }) {
   return (
     <Card>
@@ -170,13 +170,13 @@ function SignIn({ error, email, ended }: { error: string | null; email?: boolean
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
             {error ??
               (email
-                ? `${ended ? 'For your security, sessions end after 8 hours without use or 24 hours in total. ' : ''}Open the personal MarketRadar link you received. MarketRadar then emails you a 6-digit code to confirm it's you.`
-                : 'Tap the MarketRadar link you received on WhatsApp (or by message). It signs you in automatically, with nothing to type.')}
+                ? `${ended ? 'For your security, sessions end after 8 hours without use or 24 hours in total. ' : ''}Open the personal Meridian Intelligence link you received. Meridian Intelligence then emails you a 6-digit code to confirm it's you.`
+                : 'Tap the Meridian Intelligence link you received on WhatsApp (or by message). It signs you in automatically, with nothing to type.')}
           </p>
         </div>
       </div>
       <p className="mt-5 text-xs leading-relaxed text-ink-500">
-        MarketRadar is your team's shared research workspace: every invited member sees the same projects, documents and analyses. Each
+        Meridian Intelligence is your team's shared research workspace: every invited member sees the same projects, documents and analyses. Each
         member can run up to five AI analyses with Claude Haiku 5.5.
       </p>
     </Card>
@@ -254,7 +254,7 @@ function EmailCode({
         <div>
           <div className="text-sm font-semibold text-ink-900">Check your email</div>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            Enter the 6-digit code we sent to <span className="font-medium text-ink-900">{pending.email}</span> to open MarketRadar.
+            Enter the 6-digit code we sent to <span className="font-medium text-ink-900">{pending.email}</span> to open Meridian Intelligence.
           </p>
           <p className="mt-1 text-xs leading-relaxed text-ink-500" data-signin-hint>
             Enter it in this browser. Each new code replaces the previous one, so use the most recent email.
@@ -290,7 +290,7 @@ function EmailCode({
           className="mt-1.5 h-12 w-full rounded-md border border-line-strong bg-white text-center font-mono text-[22px] tracking-[0.5em] text-ink-900 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-200"
         />
         <Button type="submit" variant="primary" className="mt-3 h-11 w-full text-sm" disabled={busy || code.length !== 6}>
-          {busy ? <Loader2 className="animate-spin" /> : null} Verify and open MarketRadar
+          {busy ? <Loader2 className="animate-spin" /> : null} Verify and open Meridian Intelligence
         </Button>
       </form>
       {message && (

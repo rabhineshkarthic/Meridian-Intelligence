@@ -1,4 +1,4 @@
-"""Structured output contract between MarketRadar and the model.
+"""Structured output contract between Meridian Intelligence and the model.
 
 Every field is required (no defaults) so the generated JSON schema is strict.
 Citations reference passage IDs from the supplied documents and must quote them

@@ -13,7 +13,7 @@ export interface TrustLabel {
 }
 
 export const TRUST_TERMS: { key: TrustLabel['key'] | 'workflow'; label: string; meaning: string }[] = [
-  { key: 'workflow', label: 'Workflow completed', meaning: 'The software task ran and its output passed MarketRadar’s format and contract checks.' },
+  { key: 'workflow', label: 'Workflow completed', meaning: 'The software task ran and its output passed Meridian Intelligence’s format and contract checks.' },
   { key: 'citation', label: 'Citation matched', meaning: 'The quoted words were found in the extracted source text. This does not show the claim is true or correctly interpreted.' },
   { key: 'corroboration', label: 'Independently corroborated', meaning: 'Supporting quotations come from two or more independent organisations (several documents from one publisher count once).' },
   { key: 'interpretation', label: 'AI-generated interpretation', meaning: 'Wording, relevance and conclusions written by the AI beyond the quoted words.' },

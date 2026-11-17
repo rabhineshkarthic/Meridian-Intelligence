@@ -1,4 +1,4 @@
-# MarketRadar operations
+# Meridian Intelligence operations
 
 Commands run from `backend/` unless stated. Nothing here uploads data anywhere.
 

@@ -1,6 +1,6 @@
 """Preparing and scoring a REAL-industry analysis (the paid run itself always needs separate approval in the app).
 
-prepare (free, read-only): the plan MarketRadar would send (modules, tasks, maximum cost), document coverage, relevant
+prepare (free, read-only): the plan Meridian Intelligence would send (modules, tasks, maximum cost), document coverage, relevant
 documents that would not reach the AI, publisher independence, and an answer-key template for the analyst to fill with
 the facts a good analysis must contain (written before the run, from the documents, by a person).
 

@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { Button, Panel } from '@/components/ui/primitives'
 import { WorkflowPlanner } from '@/components/visual/workflow'
+import { ALL_FOCUS, FOCUS_AREAS, orderFocus } from '@/lib/focus'
 
 /* ------------------------------------------------------------ Notices */
 
@@ -268,16 +269,22 @@ function useAllowance(enabled: boolean, key: string) {
 }
 
 function AllowanceLine({ a }: { a: Allowance }) {
+  const out = a.remaining === 0
   return (
-    <div className={cn('rounded-md border p-3 text-xs leading-relaxed', a.remaining > 0 ? 'border-line bg-canvas text-ink-700' : 'border-[#F0DDB4] bg-[#FBF3E3] text-[#8A5D0A]')}>
+    <div className={cn('rounded-md border p-3 text-xs leading-relaxed', !out ? 'border-line bg-canvas text-ink-700' : 'border-[#F0DDB4] bg-[#FBF3E3] text-[#8A5D0A]')}>
       <div className="text-sm font-semibold text-ink-900" data-testid="allowance">
-        AI analyses remaining: {a.remaining} of {a.limit}
+        {a.limit == null ? (
+          <>Team AI budget left: {usd4(a.sharedRemainingUsd)} of {usd(a.sharedBudgetUsd)}</>
+        ) : (
+          <>AI analyses remaining: {a.remaining} of {a.limit}</>
+        )}
       </div>
       <div className="mt-0.5">
+        {a.limit == null && 'No limit on the number of analyses · '}
         {a.inProgress > 0 && `${a.inProgress} running · `}Your recorded usage {usd4(a.spentUsd)} · max {usd(a.maxCostPerAnalysisUsd)} per analysis · {a.model}
       </div>
-      {a.remaining === 0 && <div className="mt-1">You have used all your analyses. Opening and reviewing your existing analyses stays free.</div>}
-      {a.sharedRemainingUsd < a.maxCostPerAnalysisUsd && a.remaining > 0 && <div className="mt-1">The shared demo budget is nearly used up, so new analyses may be refused.</div>}
+      {out && <div className="mt-1">You have used all your analyses. Opening and reviewing your existing analyses stays free.</div>}
+      {a.sharedRemainingUsd < a.maxCostPerAnalysisUsd && !out && <div className="mt-1">The shared team budget is nearly used up, so new paid analyses may be refused. Opening and reviewing saved analyses stays free.</div>}
     </div>
   )
 }
@@ -298,7 +305,7 @@ export function useSourceSelection() {
 }
 
 /** Runs an analysis. Pass `selection` (from useSourceSelection) when the page shows its own source picker. */
-export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof useSourceSelection> } = {}) {
+export function AnalysisPanel({ selection, initialFocus }: { selection?: ReturnType<typeof useSourceSelection>; initialFocus?: string[] } = {}) {
   const { project, backend, runAnalysis, activeRun } = useWorkspace()
   const { auth } = useAuth()
   const friends = auth.mode === 'friends'
@@ -313,6 +320,8 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [longOk, setLongOk] = useState(false)
+  // The focus areas of the next analysis: they decide which tasks run (one, several or all seven).
+  const [focus, setFocus] = useState<string[]>(() => orderFocus(initialFocus?.length ? initialFocus : ALL_FOCUS))
 
   useEffect(() => {
     if (!project.researchQuestions.some((q) => q.id === questionId)) setQuestionId(project.researchQuestions[0]?.id ?? '')
@@ -337,7 +346,7 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
 
   const reuse = live && !!est?.cached && !force
   const refused = live && !!est && !reuse && (est.exceedsInputLimit || !est.withinPerAnalysisCap || !est.withinBudget)
-  const noAllowance = friends && !reuse && (!allowance || allowance.remaining === 0)
+  const noAllowance = friends && !reuse && (!allowance || allowance.remaining === 0)  // remaining is null when the count is unlimited
   const blocked =
     !question || selected.length === 0 || !!activeRun || busy || noAllowance || (live && (!cfg?.aiConfigured || !est || refused || estLoading))
 
@@ -461,7 +470,11 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
         activeRun ? (
           <RunProgress />
         ) : (
-          <WorkflowPlanner question={question?.question} questionId={question?.id} sourceIds={sortedSel} model={model} disabled={!question || selected.length === 0 || busy || !cfg?.aiConfigured} />
+          <>
+            <FocusPicker focus={focus} onChange={setFocus} />
+            <WorkflowPlanner question={question?.question} questionId={question?.id} sourceIds={sortedSel} model={model} focus={focus}
+              disabled={!question || selected.length === 0 || focus.length === 0 || busy || !cfg?.aiConfigured} />
+          </>
         )
       ) : (
         <>
@@ -485,7 +498,7 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
                 </>
               ) : (
                 <>
-                  Remaining MarketRadar budget after reserving it: <strong className="tnum">{usd4(est.remainingBudgetUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)}.
+                  Remaining Meridian Intelligence budget after reserving it: <strong className="tnum">{usd4(est.remainingBudgetUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)}.
                 </>
               )}{' '}
               The actual cost is recorded from the token counts Anthropic reports.
@@ -518,6 +531,40 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
       <p className="text-2xs leading-relaxed text-ink-400">
         Documents are sent to the Anthropic API from the backend. Use only public or synthetic documents unless you have authorisation to share them with an external AI provider.
       </p>
+    </div>
+  )
+}
+
+/** The focus areas of the next analysis. Changing them changes the plan (and its cost) before anything is approved. */
+function FocusPicker({ focus, onChange }: { focus: string[]; onChange: (f: string[]) => void }) {
+  return (
+    <div data-focus-picker>
+      <div className="flex items-baseline justify-between">
+        <span className="eyebrow">Focus areas ({focus.length}/7)</span>
+        <button className="text-xs text-accent-700 hover:underline" onClick={() => onChange(focus.length === ALL_FOCUS.length ? [] : ALL_FOCUS)}>
+          {focus.length === ALL_FOCUS.length ? 'Clear' : 'Select all seven'}
+        </button>
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {FOCUS_AREAS.map((f) => {
+          const on = focus.includes(f.id)
+          return (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={on}
+              title={f.hint}
+              data-focus-chip={f.id}
+              onClick={() => onChange(orderFocus(on ? focus.filter((x) => x !== f.id) : [...focus, f.id]))}
+              className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',
+                on ? 'border-accent-400 bg-accent-50 font-medium text-accent-800' : 'border-line bg-white text-ink-600 hover:border-line-strong')}
+            >
+              <f.icon className="size-3.5" aria-hidden /> {f.label}
+            </button>
+          )
+        })}
+      </div>
+      {focus.length === 0 && <p className="mt-1.5 text-xs text-signal-rose">Select at least one focus area.</p>}
     </div>
   )
 }
@@ -699,14 +746,16 @@ function AllowancePanel() {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line px-4 py-3">
         <h2 className="text-sm font-semibold text-ink-900">Your AI usage</h2>
         <span className="text-xs text-ink-500">{a.model}</span>
-        <span className="ml-auto text-2xs text-ink-400">Amounts are MarketRadar estimates from Anthropic-reported tokens</span>
+        <span className="ml-auto text-2xs text-ink-400">Amounts are Meridian Intelligence estimates from Anthropic-reported tokens</span>
       </div>
       <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
         {[
-          ['AI analyses remaining', `${a.remaining} of ${a.limit}`, a.refunded ? `${a.refunded} failed attempt${a.refunded === 1 ? '' : 's'} not counted` : 'Cached results are free'],
+          a.limit == null
+            ? ['Analyses', 'No limit', `${a.consumed} run so far · spending limits still apply`]
+            : ['AI analyses remaining', `${a.remaining} of ${a.limit}`, a.refunded ? `${a.refunded} failed attempt${a.refunded === 1 ? '' : 's'} not counted` : 'Cached results are free'],
           ['Your recorded usage', usd4(a.spentUsd), 'Across all your analyses'],
           ['Per-analysis cap', usd(a.maxCostPerAnalysisUsd), 'Maximum cost of one run'],
-          ['Shared demo budget left', usd4(a.sharedRemainingUsd), `Of ${usd(a.sharedBudgetUsd)} for all invited people`],
+          ['Shared team budget left', usd4(a.sharedRemainingUsd), `Of ${usd(a.sharedBudgetUsd)} for all invited people`],
         ].map(([label, value, hint]) => (
           <div key={label} className="bg-white px-4 py-3">
             <div className="eyebrow">{label}</div>
@@ -755,7 +804,7 @@ function OwnerUsagePanel() {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line px-4 py-3">
         <h2 className="text-sm font-semibold text-ink-900">API usage</h2>
         <span className="text-xs text-ink-500">{u.modelLabel} · <code className="font-mono">{u.model}</code></span>
-        <span className="ml-auto text-2xs text-ink-400">All amounts are MarketRadar estimates</span>
+        <span className="ml-auto text-2xs text-ink-400">All amounts are Meridian Intelligence estimates</span>
       </div>
       <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
         {[

@@ -14,6 +14,7 @@ import ExecutiveBrief from '@/pages/ExecutiveBrief'
 import Evaluation from '@/pages/Evaluation'
 import Launchpad from '@/pages/Launchpad'
 import Library from '@/pages/Library'
+import CombineAnalyses from '@/pages/CombineAnalyses'
 
 /** Every visit to the Launchpad (including "New analysis") starts from a clean form; saved work is untouched. */
 function FreshLaunchpad() {
@@ -31,6 +32,7 @@ export default function App() {
         <Route path="analysis/stress-test" element={<EvidenceStressTest />} />
         <Route path="brief" element={<ExecutiveBrief />} />
         <Route path="library" element={<Library />} />
+        <Route path="combine" element={<CombineAnalyses />} />
         {/* Progress of a started analysis, then its completion screen. Read-only: never starts a run. */}
         <Route path="run" element={<AnalysisRun />} />
         <Route path="run/:runId" element={<AnalysisRun />} />

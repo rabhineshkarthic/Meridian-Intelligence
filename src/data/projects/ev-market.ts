@@ -80,7 +80,7 @@ export const evMarket: Project = {
       ],
     },
     {
-      id: 'S6', title: 'BEV purchase intent panel — six European markets', publisher: 'MarketRadar Synthetic Consumer Panel', type: 'Dataset',
+      id: 'S6', title: 'BEV purchase intent panel — six European markets', publisher: 'Meridian Intelligence Synthetic Consumer Panel', type: 'Dataset',
       date: '30 Sep 2026', added: '17 Oct 2026', reliability: 'Medium', region: 'DE · FR · IT · ES · NL · PL', pages: 36, status: 'Processed',
       entities: ['Nordhavn'],
       summary: 'Survey of 6,000 synthetic respondents on BEV purchase intent, barriers and willingness to pay for services.',

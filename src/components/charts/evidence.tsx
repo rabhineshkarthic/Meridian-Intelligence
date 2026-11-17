@@ -382,7 +382,7 @@ export function ThemeEvidenceChart({ onSelect }: { onSelect: (s: Selection) => v
         findings in that theme. Several passages from one document count once. It shows how widely a theme is evidenced, not its size or growth.
       </p>
       <p className="mt-1.5 text-[11px] text-ink-500">
-        A market timeline is not shown: the saved analysis contains no structured, dated and comparable values, and MarketRadar does not extract numbers from free text to plot them.
+        A market timeline is not shown: the saved analysis contains no structured, dated and comparable values, and Meridian Intelligence does not extract numbers from free text to plot them.
       </p>
       {rows.length === 0 ? (
         <div className="mt-3">

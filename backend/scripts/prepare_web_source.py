@@ -1,7 +1,7 @@
-"""Turn a saved public web page (HTML) into a Markdown source document for MarketRadar.
+"""Turn a saved public web page (HTML) into a Markdown source document for Meridian Intelligence.
 
 The article's own words are kept unchanged and in order; scripts, styles, navigation, headers, footers and forms are dropped.
-Tables become Markdown pipe tables (one row per line, headers first), so MarketRadar keeps every figure with its row label,
+Tables become Markdown pipe tables (one row per line, headers first), so Meridian Intelligence keeps every figure with its row label,
 period and unit. A header block records the title, publisher, source URL, publication and retrieval dates.
 
     .venv/bin/python scripts/prepare_web_source.py page.html out.md --title "..." --publisher "..." --url https://... \\

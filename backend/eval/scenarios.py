@@ -1,9 +1,9 @@
 """Cross-industry validation scenarios. ALL DOCUMENTS HERE ARE SYNTHETIC: fictional companies, figures and publishers,
 written to exercise specific situations (sources that disagree, a revised figure, different definitions, a module with
 too little evidence, a supplier among competitors, a multi-company table). Each scenario carries an answer key used by
-eval/validation.py to score what MarketRadar kept, flagged and rejected.
+eval/validation.py to score what Meridian Intelligence kept, flagged and rejected.
 
-They test MarketRadar's pipeline (retrieval, output contracts, citation verification, comparability rules, corrections,
+They test Meridian Intelligence's pipeline (retrieval, output contracts, citation verification, comparability rules, corrections,
 recovery, budget), driven by a scripted stand-in for the model. They do not measure the quality of real AI output.
 """
 from __future__ import annotations

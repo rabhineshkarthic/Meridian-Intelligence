@@ -1,14 +1,14 @@
-# MarketRadar
+# Meridian Intelligence
 
 **AI-Powered Market Intelligence & Decision Support Platform**
 
-MarketRadar reads a set of market documents together, answers a strategic research question with findings that cite the exact
+Meridian Intelligence reads a set of market documents together, answers a strategic research question with findings that cite the exact
 passages they rest on, and turns the result into an evidence-backed brief an analyst can verify before presenting it.
 
-> **Prototype.** MarketRadar is a research prototype built for a business-school consulting project. It is not a production service.
+> **Prototype.** Meridian Intelligence is a research prototype built for a business-school consulting project. It is not a production service.
 > All screenshots below show the real application running locally on **synthetic documents about fictional companies**.
 
-![MarketRadar Research Launchpad](docs/images/research-launchpad.png)
+![Meridian Intelligence Research Launchpad](docs/images/research-launchpad.png)
 
 ---
 
@@ -19,7 +19,7 @@ Market intelligence work means reading analyst reports, earnings calls, surveys 
 hard to trust: claims arrive without sources, contradictions between documents are smoothed over, and nobody can tell how much of the
 material was actually read.
 
-## What MarketRadar does
+## What Meridian Intelligence does
 
 | | |
 |---|---|
@@ -205,7 +205,7 @@ npm run build                                        # production build
 - **Provenance is not tracked.** Two reports repeating one study count as two documents: *distinct*, not necessarily *independent*.
 - **Focused reading.** For very large collections only relevance-selected passages are sent to the AI; this is disclosed on every view.
 - **Citation checks are lexical.** They confirm the quoted words exist, not that the interpretation is correct.
-- **No market time series.** MarketRadar does not extract numbers from free text to plot trends.
+- **No market time series.** Meridian Intelligence does not extract numbers from free text to plot trends.
 - **Scanned PDFs** need OCR beforehand; pages without extractable text are flagged.
 - **English-first** prompts and keyword selection.
 - The PDF export contains the complete research report; the executive visual brief is on-screen only.

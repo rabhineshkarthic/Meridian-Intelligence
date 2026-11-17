@@ -141,6 +141,9 @@ export const categoryDot: Record<FindingCategory, string> = {
   'Supply chain': 'bg-signal-rose',
   Consumer: 'bg-[#2E8BC0]',
   'Business model': 'bg-ink-500',
+  Risk: 'bg-signal-amber',
+  Product: 'bg-[#7A5AA6]',
+  Strategy: 'bg-navy-800',
 }
 
 export function CategoryTag({ category }: { category: FindingCategory }) {

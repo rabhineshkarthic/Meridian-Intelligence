@@ -1,4 +1,4 @@
-// Counts behind MarketRadar's visual views. Every value is a count of saved records of the viewed analysis
+// Counts behind Meridian Intelligence's visual views. Every value is a count of saved records of the viewed analysis
 // (findings, verified quotations, cited passages, extracted words, analyst decisions); nothing is estimated or scored.
 // Each metric keeps its own unit: findings, distinct documents, quotations, distinct passages and words are never mixed.
 import type { Finding, FindingCategory, Project, Source, Stance, VerificationStatus } from '@/data/types'

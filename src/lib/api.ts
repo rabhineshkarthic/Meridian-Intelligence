@@ -1,6 +1,6 @@
-// Thin client for the MarketRadar FastAPI backend. All AI calls happen server-side;
+// Thin client for the Meridian Intelligence FastAPI backend. All AI calls happen server-side;
 // the browser never sees the Anthropic API key.
-import type { Project, RunInfo, Source, VerificationStatus } from '@/data/types'
+import type { AnalysisScope, Project, RunInfo, Source, SynthesisInfo, VerificationStatus } from '@/data/types'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public accessExpired = false) {
@@ -8,16 +8,16 @@ export class ApiError extends Error {
   }
 }
 
-// Shared via a protected Cloudflare tunnel, the tunnel's own email check sits in front of MarketRadar. When its session
+// Shared via a protected Cloudflare tunnel, the tunnel's own email check sits in front of Meridian Intelligence. When its session
 // (at most 4 hours, reset whenever the tunnel restarts) is missing, GETs are redirected to Cloudflare's sign-in and other
-// requests get a bare 401 that never reaches MarketRadar. The app shows a guided screen for this instead of an error.
+// requests get a bare 401 that never reaches Meridian Intelligence. The app shows a guided screen for this instead of an error.
 const ACCESS_EXPIRED = 'Your secure email check has timed out. Confirm your email again to continue.'
 const accessExpired = () => {
   window.dispatchEvent(new Event('meridian:access-expired'))
   return new ApiError(401, ACCESS_EXPIRED, true)
 }
 
-/** True when the tunnel's email check (not MarketRadar) is answering: an /api GET is redirected instead of served. */
+/** True when the tunnel's email check (not Meridian Intelligence) is answering: an /api GET is redirected instead of served. */
 async function behindExpiredAccessCheck(): Promise<boolean> {
   try {
     return (await fetch('/api/health', { redirect: 'manual', credentials: 'same-origin' })).type === 'opaqueredirect'
@@ -42,7 +42,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     // A GET redirected cross-site to the tunnel's sign-in page fails like a network error; tell the two apart.
     if (await behindExpiredAccessCheck()) throw accessExpired()
-    throw new ApiError(0, 'Cannot reach the MarketRadar backend. Start it with: cd backend && .venv/bin/uvicorn app.main:app --port 8000')
+    throw new ApiError(0, 'Cannot reach the Meridian Intelligence backend. Start it with: cd backend && .venv/bin/uvicorn app.main:app --port 8000')
   }
   if (res.type === 'opaqueredirect') throw accessExpired() // only requested with redirect: 'manual'
   if (res.status === 204) return undefined as T
@@ -54,7 +54,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     /* non-JSON error page */
   }
   if (!res.ok) {
-    if (res.status === 401 && body === undefined) throw accessExpired() // MarketRadar's own 401s always carry JSON
+    if (res.status === 401 && body === undefined) throw accessExpired() // Meridian Intelligence's own 401s always carry JSON
     if (res.status === 401 && (body as { auth?: string } | undefined)?.auth === 'required') window.dispatchEvent(new Event('meridian:signed-out'))
     const detail = (body as { detail?: unknown } | undefined)?.detail
     const msg =
@@ -63,9 +63,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         : Array.isArray(detail)
           ? detail.map((d: { msg?: string; loc?: unknown[] }) => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg}`).join('; ')
           : res.status === 502 || res.status === 504
-            ? 'The MarketRadar backend is not running.'
+            ? 'The Meridian Intelligence backend is not running.'
             : res.status === 530
-              ? 'MarketRadar is offline right now. The person who invited you may have stopped sharing it.'
+              ? 'Meridian Intelligence is offline right now. The person who invited you may have stopped sharing it.'
               : `Request failed (${res.status})`
     throw new ApiError(res.status, msg)
   }
@@ -115,7 +115,10 @@ export interface WorkflowPlan {
     key: string
     label: string
     paid: boolean
-    status: 'planned' | 'insufficient' | 'not_applicable' | 'excluded'
+    status: 'planned' | 'insufficient' | 'not_applicable' | 'excluded' | 'not_selected'
+    /** Focused analyses: a disclosed supporting task (not one of the selected areas), and the area a module belongs to. */
+    supporting?: boolean
+    focusArea?: string | null
     reasons: string[]
     coverage: { passages?: number; documents: number; independentSources: number; documentIds?: string[]; sourceGroups?: { label: string; sourceIds: string[] }[] } | null
     tasks: string[]
@@ -132,7 +135,39 @@ export interface WorkflowPlan {
   independentSources: number
   modelLabel: string
   method: string
-  sourceIds: string[]
+  sourceIds?: string[]
+  /** Focused analyses: the selected areas and those not assessed, and what the analysis delivers. */
+  focus?: AnalysisScope | null
+  deliverables?: string[] | null
+  /** Optional repair (opt-in): the maximum if each task that falls short may be sent once more within the approval. */
+  repairMaxCostUsd?: number
+  repairAvailable?: boolean
+  repairNote?: string
+  /** Grand Synthesis plans only. */
+  synthesis?: SynthesisInfo
+  importedFindings?: number
+  runIds?: string[]
+}
+
+/** Grand Synthesis: the project's analyses and whether each can be combined. */
+export interface SynthesisCandidate {
+  runId: string
+  label: string
+  question: string
+  completedAt: string | null
+  status: string
+  outcome: string | null
+  kind: 'workflow' | 'single-pass' | 'synthesis'
+  focus: string[]
+  legacy: boolean
+  findings: number
+  competitors: number
+  incompleteModules: string[]
+  aiLimitations: string
+  eligible: boolean
+  reason: string
+  selectedByDefault: boolean
+  note: string
 }
 
 export interface WorkflowTask {
@@ -237,7 +272,7 @@ export interface AnalysisRequest {
   confirmedMaxCostUsd?: number
   allowLongContext?: boolean
   /** Modular workflow: the modules the analyst approved and a key that makes a repeated request harmless. */
-  workflow?: { modules?: string[]; idempotencyKey: string }
+  workflow?: { modules?: string[]; focus?: string[]; repair?: boolean; idempotencyKey: string }
 }
 
 /** Conservative local estimate from the backend. Nothing is sent to Anthropic to produce it. */
@@ -386,11 +421,13 @@ export interface PendingSignIn {
 
 /** Friends mode: the signed-in person's analysis allowance and spending (estimates from Anthropic-reported tokens). */
 export interface Allowance {
-  limit: number
+  /** null: no limit on the number of analyses (spending limits still apply). */
+  limit: number | null
+  unlimited?: boolean
   consumed: number
   inProgress: number
   refunded: number
-  remaining: number
+  remaining: number | null
   spentUsd: number
   sharedBudgetUsd: number
   sharedRemainingUsd: number
@@ -442,9 +479,13 @@ export const api = {
   estimate: (id: string, body: { question: string; sourceIds: string[]; model?: string }) =>
     request<CostEstimate>(`/projects/${id}/analysis/estimate`, json('POST', body)),
   usage: () => request<UsageSummary>('/usage'),
-  workflowPlan: (id: string, body: { question: string; sourceIds: string[]; model?: string; modules?: string[] }) =>
+  synthesisCandidates: (id: string) => request<{ analyses: SynthesisCandidate[]; focusAreas: { key: string; label: string }[] }>(`/projects/${id}/synthesis/candidates`),
+  synthesisPlan: (id: string, body: { runIds: string[]; model?: string }) => request<WorkflowPlan>(`/projects/${id}/synthesis/plan`, json('POST', body)),
+  startSynthesis: (id: string, body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) =>
+    request<{ run: RunInfo; duplicate: boolean }>(`/projects/${id}/synthesis`, json('POST', body)),
+  workflowPlan: (id: string, body: { question: string; sourceIds: string[]; model?: string; modules?: string[]; focus?: string[] }) =>
     request<WorkflowPlan>(`/projects/${id}/workflow/plan`, json('POST', body)),
-  startWorkflow: (id: string, body: { question: string; questionId?: string; sourceIds: string[]; model?: string; modules?: string[]; confirmedMaxCostUsd: number; idempotencyKey: string }) =>
+  startWorkflow: (id: string, body: { question: string; questionId?: string; sourceIds: string[]; model?: string; modules?: string[]; focus?: string[]; repair?: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) =>
     request<{ run: RunInfo; duplicate: boolean }>(`/projects/${id}/workflow`, json('POST', body)),
   workflow: (runId: string) => request<WorkflowDetail>(`/runs/${runId}/workflow`),
   resumePlan: (runId: string, body: { includeUncertain: boolean; refresh: boolean }) => request<ResumePlan>(`/runs/${runId}/workflow/resume-plan`, json('POST', body)),

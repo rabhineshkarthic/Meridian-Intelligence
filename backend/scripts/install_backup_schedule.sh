@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs a daily MarketRadar backup at 02:30 (macOS launchd, current user). NOT run automatically: run it yourself.
+# Installs a daily Meridian Intelligence backup at 02:30 (macOS launchd, current user). NOT run automatically: run it yourself.
 # Optional: BACKUP_DEST=/Volumes/<external drive>/marketradar-backups to keep the copies on another device.
 # Remove with: launchctl unload ~/Library/LaunchAgents/com.marketradar.backup.plist && rm ~/Library/LaunchAgents/com.marketradar.backup.plist
 set -euo pipefail

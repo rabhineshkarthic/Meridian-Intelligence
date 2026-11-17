@@ -139,7 +139,7 @@ export default function Library() {
 
         <section className="min-w-0 space-y-3">
           {backend.online === false ? (
-            <Notice>The MarketRadar backend is not reachable, so saved analyses cannot be listed right now. Sample dossiers are still available below.</Notice>
+            <Notice>The Meridian Intelligence backend is not reachable, so saved analyses cannot be listed right now. Sample dossiers are still available below.</Notice>
           ) : error ? (
             <Notice>{error}</Notice>
           ) : loading ? (
@@ -248,7 +248,13 @@ export function DossierCard({ d, open, current, delay = 0, compact }: { d: Dossi
               </span>
             ))}
             {current && <span className="rounded bg-navy-900 px-1.5 py-px text-white">Open now</span>}
+            {d.run?.synthesisOf && <span className="rounded bg-[#F5F6FD] px-1.5 py-px text-[#3B4BA8]" data-synthesis-badge>Grand Synthesis · {d.run.synthesisOf.length} analyses</span>}
           </div>
+          {d.run?.focus && !d.run.synthesisOf && (
+            <div className="mt-1 text-[11px] text-ink-600" data-dossier-focus>
+              Focus: {d.run.focus.join(' · ')}
+            </div>
+          )}
           <h3 className={cn('mt-1.5 line-clamp-2 font-serif font-semibold leading-snug text-navy-900', compact ? 'text-[15px]' : 'text-[17px]')}>{d.title}</h3>
           <div className="mt-1 truncate text-xs text-paper-ink">
             {d.projectName} · {d.mode === 'live' ? fmtWhen(d.date) : d.date}

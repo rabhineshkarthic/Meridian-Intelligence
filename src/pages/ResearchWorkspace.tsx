@@ -407,6 +407,11 @@ function RunHistory() {
                 <span className={cn('ml-auto font-medium', r.status === 'failed' ? 'text-signal-rose' : r.status === 'completed' ? 'text-accent-700' : 'text-signal-indigo')}>{r.status}</span>
               </div>
               <div className="mt-1 truncate text-ink-500" title={r.question}>{r.question}</div>
+              {(r.focus || r.synthesisOf) && (
+                <div className="mt-0.5 text-2xs text-ink-600">
+                  {r.synthesisOf ? `Grand Synthesis of ${r.synthesisOf.map((x) => x.runLabel).join(', ')}` : `Focus: ${r.focus!.join(' · ')}`}
+                </div>
+              )}
               <div className="tnum mt-1 flex flex-wrap gap-x-3 text-2xs text-ink-500">
                 <span>{new Date(r.startedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
                 <span>{r.sourceIds.length} sources</span>

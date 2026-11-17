@@ -1,4 +1,4 @@
-"""MarketRadar API — FastAPI application entry point.
+"""Meridian Intelligence API — FastAPI application entry point.
 
 Run from backend/:  .venv/bin/uvicorn app.main:app --reload --port 8000
 """
@@ -39,7 +39,7 @@ async def lifespan(_: FastAPI):
 
 
 _demo = config.settings.demo_mode
-app = FastAPI(title="MarketRadar API", version="1.0.0", lifespan=lifespan,
+app = FastAPI(title="Meridian Intelligence API", version="1.0.0", lifespan=lifespan,
               docs_url=None if _demo else "/docs", redoc_url=None if _demo else "/redoc", openapi_url=None if _demo else "/openapi.json")
 
 # Shared demo: an allowlist, so any route not named here (analysis, estimates, re-checks, AI checks, uploads,
@@ -128,7 +128,7 @@ async def friends_guard(request: Request, call_next):
     if (method, path) in FRIENDS_PUBLIC:
         return await call_next(request)
     if not user:
-        return _deny(401, "Sign in with your invite code to use MarketRadar.", auth="required")
+        return _deny(401, "Sign in with your invite code to use Meridian Intelligence.", auth="required")
     if not any(method in methods and pattern.fullmatch(path) for methods, pattern in FRIENDS_ALLOWED):
         return _deny(403, "This action is not available in the invite-only demo.")
     if method not in SAFE_METHODS and not auth.csrf_ok(token, request.headers.get(auth.CSRF_HEADER)):

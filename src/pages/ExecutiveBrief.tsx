@@ -20,6 +20,7 @@ const SECTIONS = [
   { id: 'scope', label: 'Research question and scope' },
   { id: 'corrections', label: 'Corrections' },
   { id: 'summary', label: 'Executive summary' },
+  { id: 'themes', label: 'Cross-perspective connections' },
   { id: 'market', label: 'Market performance and trends' },
   { id: 'topics', label: 'Consumers, pricing and regulation' },
   { id: 'competitors', label: 'Competitor benchmarking' },
@@ -38,8 +39,12 @@ const TOPICS: { key: string; title: string; cats: FindingCategory[] }[] = [
   { key: 'market', title: 'Market performance and trends', cats: ['Market', 'Technology', 'Supply chain', 'Business model'] },
   { key: 'consumers', title: 'Consumers and demand', cats: ['Consumer'] },
   { key: 'pricing', title: 'Pricing and value', cats: ['Pricing'] },
-  { key: 'regulation', title: 'Regulation and external factors', cats: ['Regulation'] },
+  { key: 'regulation', title: 'Risks, regulation and external factors', cats: ['Regulation', 'Risk'] },
+  { key: 'product', title: 'Product and customer experience', cats: ['Product'] },
+  { key: 'strategyscan', title: 'Strategic position (evidence scan for Strategy)', cats: ['Strategy'] },
 ]
+// Focus area (Meridian Intelligence) of each report topic; null = shown whenever it has findings.
+const TOPIC_FOCUS: Record<string, string> = { market: 'trends', consumers: 'consumer', pricing: 'pricing', regulation: 'risks', product: 'product', strategyscan: 'strategy' }
 const topicOf = (f: Finding) => (f.module && TOPICS.some((t) => t.key === f.module) ? f.module : (TOPICS.find((t) => t.cats.includes(f.category))?.key ?? 'market'))
 const CATEGORY_LABEL: Record<string, string> = { revision: 'revised figure', definition: 'different definitions', period: 'different periods', geography: 'different geographies', contradiction: 'contradiction' }
 
@@ -88,7 +93,14 @@ export default function ExecutiveBrief() {
     )
     if (then) setTimeout(then, 120)
   }
-  const exportPdf = () => (mode === 'report' ? window.print() : setMode('report', () => window.print()))
+  // The PDF's file name comes from the page title while printing.
+  const printNamed = () => {
+    const before = document.title
+    document.title = `Meridian Intelligence — ${project.name} — Intelligence Brief`
+    window.print()
+    document.title = before
+  }
+  const exportPdf = () => (mode === 'report' ? printNamed() : setMode('report', printNamed))
   const openFinding = (id: string) =>
     setMode('report', () => document.querySelector(`[data-priority-finding="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
   const showResilience = (on: boolean) =>
@@ -168,8 +180,27 @@ export default function ExecutiveBrief() {
   const activeCorrections = (project.corrections ?? []).filter((c) => c.status === 'active')
   const hasCorrections = activeCorrections.length > 0 || (project.systemNotes?.length ?? 0) > 0 || (project.corrections?.length ?? 0) > 0
   const byTopic: Record<string, Finding[]> = Object.fromEntries(TOPICS.map((t) => [t.key, ordered.filter((f) => topicOf(f) === t.key)]))
-  const topicModule = (k: string) => project.workflow?.modules.find((m) => m.key === k)
-  const sections = SECTIONS.filter((x) => (x.id === 'corrections' ? hasCorrections : x.id === 'topics' ? TOPICS.some((t) => t.key !== 'market' && (byTopic[t.key].length > 0 || topicModule(t.key))) : true))
+  // Focused analyses report only the selected areas; unselected areas are listed as not assessed, never as failed.
+  const analysisScope = project.workflow?.scope ?? null
+  const synth = project.workflow?.synthesis ?? null
+  const inScope = (area: string) => !analysisScope || analysisScope.selected.some((f) => f.key === area)
+  const topicModule = (k: string) => {
+    const m = project.workflow?.modules.find((x) => x.key === k)
+    return m && m.status !== 'not_selected' ? m : undefined
+  }
+  const showTopic = (k: string) => byTopic[k].length > 0 || (!!topicModule(k) && inScope(TOPIC_FOCUS[k]))
+  const otherTopics = TOPICS.filter((t) => t.key !== 'market' && showTopic(t.key))
+  const show: Record<string, boolean> = {
+    corrections: hasCorrections,
+    themes: (project.synthesisThemes?.length ?? 0) > 0 || !!synth,
+    market: !analysisScope || showTopic('market'),
+    topics: otherTopics.length > 0,
+    competitors: inScope('competitors') || project.competitors.length > 0,
+    implications: inScope('strategy') || project.implications.length > 0,
+    recommendations: inScope('strategy') || project.recommendations.length > 0,
+  }
+  const topicsTitle = analysisScope ? 'Findings by focus area' : 'Consumers, pricing and regulation'
+  const sections = SECTIONS.filter((x) => show[x.id] ?? true).map((x) => (x.id === 'topics' ? { ...x, label: topicsTitle } : x))
   const num = (id: string) => sections.findIndex((x) => x.id === id) + 1
   const priorityIds = new Set(priority.map((f) => f.id))
 
@@ -201,6 +232,12 @@ export default function ExecutiveBrief() {
             ))}
           </p>
           {f.definition && <p className="mt-1 font-sans text-[11.5px] text-ink-500">Definition: {f.definition}</p>}
+          {f.origins && f.origins.length > 0 && (
+            <p className="mt-1 font-sans text-[11.5px] text-ink-500" data-finding-origins>
+              From earlier {f.origins.length === 1 ? 'analysis' : 'analyses'}: {f.origins.map((o) => `${o.alias} (${o.runLabel}) ${o.findingId}`).join(' · ')}
+              {f.origins.length > 1 ? ' · the same evidence, counted once' : ''}
+            </p>
+          )}
           <TrustBadges finding={f} className="mt-1.5" />
           {doubts.length > 0 && <p className="mt-1 font-sans text-[11.5px] text-[#8A5D0A]">Checks: {doubts.map((c) => c.text).join(' ')}</p>}
           <p className="mt-1.5 font-sans text-[12px] text-ink-500">
@@ -390,7 +427,7 @@ export default function ExecutiveBrief() {
                 {r.implementation && <div><dt className="inline font-semibold">Implementation: </dt><dd className="inline">{r.implementation}</dd></div>}
                 {r.validate && <div><dt className="inline font-semibold">Validate before acting: </dt><dd className="inline">{r.validate}</dd></div>}
                 <div className="text-ink-500">{r.priority} priority · {r.horizon}</div>
-                {(r.checks?.length ?? 0) > 0 && <div className="text-[#8A5D0A]">MarketRadar checks: {r.checks!.map((c) => c.text).join(' ')}</div>}
+                {(r.checks?.length ?? 0) > 0 && <div className="text-[#8A5D0A]">Meridian Intelligence checks: {r.checks!.map((c) => c.text).join(' ')}</div>}
               </dl>
             </div>
           </div>
@@ -437,7 +474,7 @@ export default function ExecutiveBrief() {
                 </>
               ) : run?.isMock ? (
                 <>
-                  <strong className="font-semibold text-ink-800">Mock analysis, not AI-generated.</strong> Produced by MarketRadar&apos;s offline test provider. Quotations are real, but relevance and relationships
+                  <strong className="font-semibold text-ink-800">Mock analysis, not AI-generated.</strong> Produced by Meridian Intelligence&apos;s offline test provider. Quotations are real, but relevance and relationships
                   were not assessed. Not for client use.
                 </>
               ) : (
@@ -552,7 +589,7 @@ export default function ExecutiveBrief() {
             {/* Cover */}
             <header className="relative bg-navy-900 px-6 pb-10 pt-10 text-white sm:px-12 print:flex print:min-h-[297mm] print:break-after-page print:flex-col print:justify-center print:px-16">
               <div className="flex items-center justify-between gap-3 text-[10.5px] font-medium uppercase tracking-[0.16em] text-navy-300">
-                <span>MarketRadar · Intelligence Brief</span>
+                <span>Meridian Intelligence · Intelligence Brief</span>
                 <span>{project.code}</span>
               </div>
               <h1 className="mt-10 max-w-[600px] font-serif text-[32px] font-semibold leading-[1.12] tracking-[-0.01em]">{project.name}</h1>
@@ -570,6 +607,13 @@ export default function ExecutiveBrief() {
                   </div>
                 ))}
               </dl>
+              {(analysisScope || synth) && (
+                <p className="mt-4 text-[11.5px] text-navy-300" data-cover-scope>
+                  {synth ? <span className="font-semibold text-white">Grand Synthesis of {synth.sources.length} analyses · </span> : null}
+                  {analysisScope && <>Assessed: <span className="text-white">{analysisScope.selected.map((f) => f.label).join(' · ')}</span></>}
+                  {analysisScope && analysisScope.notSelected.length > 0 && <> · Not assessed: {analysisScope.notSelected.map((f) => f.label).join(', ')}</>}
+                </p>
+              )}
               <div className="absolute bottom-0 left-6 h-[3px] w-16 translate-y-1/2 bg-accent-400 sm:left-12" />
             </header>
 
@@ -606,11 +650,50 @@ export default function ExecutiveBrief() {
                   )}
                 </p>
                 {project.scope.length > 0 && <p className="mt-1 font-sans text-[12px] text-ink-500">Project scope: {project.scope.join(' · ')}</p>}
+                {analysisScope && (
+                  <div className="mt-4 rounded-sm border border-line bg-canvas px-4 py-3 font-sans text-[12.5px]" data-report-scope>
+                    <div>
+                      <span className="font-semibold text-ink-900">Focus areas assessed: </span>
+                      {analysisScope.selected.map((f) => f.label).join(' · ')}
+                    </div>
+                    {analysisScope.notSelected.length > 0 && (
+                      <div className="mt-1 text-ink-600">
+                        <span className="font-semibold">Not assessed (not selected): </span>
+                        {analysisScope.notSelected.map((f) => f.label).join(' · ')}. This report draws no conclusion about these areas.
+                      </div>
+                    )}
+                  </div>
+                )}
+                {synth && (
+                  <div className="mt-4 font-sans text-[12.5px]" data-report-synthesis>
+                    <h3 className="mb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-500">Analyses combined in this Grand Synthesis</h3>
+                    <Table head={['', 'Analysis', 'Completed', 'Focus', 'Verified findings', 'Limitations']}>
+                      {synth.sources.map((x) => (
+                        <tr key={x.alias} className="border-b border-line align-top">
+                          <td className="py-1.5 pr-3 font-mono text-[11px] text-ink-500">{x.alias}</td>
+                          <td className="py-1.5 pr-3 text-ink-900">{x.runLabel} · {x.question}</td>
+                          <td className="py-1.5 pr-3 text-ink-700">{(x.completedAt || '').slice(0, 10)}</td>
+                          <td className="py-1.5 pr-3 text-ink-700">{x.focus.join(', ') || 'Full analysis (earlier version)'}</td>
+                          <td className="tnum py-1.5 pr-3 text-ink-700">{x.findings}</td>
+                          <td className="py-1.5 text-ink-600">{x.limitations || 'None recorded'}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                    <Caption>
+                      The original analyses are unchanged. Their verified findings were re-checked against the documents; {synth.duplicatesMerged} duplicate finding
+                      {synth.duplicatesMerged === 1 ? '' : 's'} (the same statement or the same quotations) were merged and counted once. Independent sources count organisations behind the
+                      documents, not analyses.
+                    </Caption>
+                    {synth.warnings.map((w) => (
+                      <Caption key={w}>{w}</Caption>
+                    ))}
+                  </div>
+                )}
               </Sec>
 
               {hasCorrections && (
                 <Sec id="corrections" n={num('corrections')} title="Corrections" meta={`${activeCorrections.length} active`}>
-                  <p className="mb-3 font-sans text-[12.5px] text-ink-600">The AI output is reproduced unchanged in this report. Where MarketRadar or an analyst found a statement to be inaccurate, the correction is listed here and shown beside the statement.</p>
+                  <p className="mb-3 font-sans text-[12.5px] text-ink-600">The AI output is reproduced unchanged in this report. Where Meridian Intelligence or an analyst found a statement to be inaccurate, the correction is listed here and shown beside the statement.</p>
                   <CorrectionsPanel printable />
                 </Sec>
               )}
@@ -642,7 +725,30 @@ export default function ExecutiveBrief() {
                 )}
               </Sec>
 
-              {TOPICS.filter((t) => t.key === 'market' || byTopic[t.key].length > 0 || topicModule(t.key)).map((t) =>
+              {show.themes && (
+                <Sec id="themes" n={num('themes')} title="Cross-perspective connections" meta="AI interpretation, linked to verified findings">
+                  {(project.synthesisThemes ?? []).length === 0 ? (
+                    <p className="font-sans text-[12.5px] text-ink-500">No connection between perspectives was verified (each must rest on findings from two perspectives or analyses).</p>
+                  ) : (
+                    <div className="space-y-4">
+                      {project.synthesisThemes!.map((t) => (
+                        <div key={t.id} className="print:break-inside-avoid" data-theme={t.id}>
+                          <p>
+                            <strong className="font-semibold text-ink-900">{t.title}.</strong> {t.text}
+                          </p>
+                          {t.detail && <p className="mt-0.5 font-sans text-[12px] text-ink-600">{t.detail}</p>}
+                          <p className="mt-0.5 font-sans text-[11px] text-ink-500">
+                            {t.type} · {t.strength.toLowerCase()} strength · rests on {t.findingIds.join(', ')}
+                            {t.analyses.length > 0 ? ` · from ${t.analyses.join(', ')}` : ''}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Sec>
+              )}
+
+              {TOPICS.filter((t) => t.key === 'market' && show.market).map((t) =>
                 t.key === 'market' ? (
                   <Sec key={t.key} id="market" n={num('market')} title={t.title} meta={`${byTopic.market.length} finding${byTopic.market.length === 1 ? '' : 's'}`}>
                     {topicBody('market')}
@@ -670,9 +776,9 @@ export default function ExecutiveBrief() {
                 ) : null,
               )}
 
-              {TOPICS.some((t) => t.key !== 'market' && (byTopic[t.key].length > 0 || topicModule(t.key))) && (
-                <Sec id="topics" n={num('topics')} title="Consumers, pricing and regulation">
-                  {TOPICS.filter((t) => t.key !== 'market').map((t) => (
+              {show.topics && (
+                <Sec id="topics" n={num('topics')} title={topicsTitle}>
+                  {otherTopics.map((t) => (
                     <div key={t.key} className="mb-8 last:mb-0">
                       <h3 className="mb-3 font-serif text-[17px] font-semibold text-navy-900">{t.title}</h3>
                       {topicBody(t.key)}
@@ -681,9 +787,11 @@ export default function ExecutiveBrief() {
                 </Sec>
               )}
 
-              <Sec id="competitors" n={num('competitors')} title="Competitor benchmarking">
-                {competitorSection()}
-              </Sec>
+              {show.competitors && (
+                <Sec id="competitors" n={num('competitors')} title="Competitor benchmarking">
+                  {competitorSection()}
+                </Sec>
+              )}
 
               <Sec id="evidence" n={num('evidence')} title="Cross-source evidence and agreements">
                 <p className="mb-4">How the analysed documents line up behind each finding. Document IDs refer to the source list in section {num('references')}.</p>
@@ -788,6 +896,7 @@ export default function ExecutiveBrief() {
                 )}
               </Sec>
 
+              {show.implications && (
               <Sec id="implications" n={num('implications')} title="Strategic implications">
                 {project.implications.length === 0 && <p className="font-sans text-sm text-ink-500">No strategic implications were returned or verified.</p>}
                 <div className="space-y-6">
@@ -816,10 +925,13 @@ export default function ExecutiveBrief() {
                   })}
                 </div>
               </Sec>
+              )}
 
-              <Sec id="recommendations" n={num('recommendations')} title="Recommendations" meta="AI-generated, not analyst-approved">
-                {recommendationList()}
-              </Sec>
+              {show.recommendations && (
+                <Sec id="recommendations" n={num('recommendations')} title="Recommendations" meta="AI-generated, not analyst-approved">
+                  {recommendationList()}
+                </Sec>
+              )}
 
               <Sec id="questions" n={num('questions')} title="Open questions and evidence gaps">
                 {project.openQuestions.length > 0 ? (

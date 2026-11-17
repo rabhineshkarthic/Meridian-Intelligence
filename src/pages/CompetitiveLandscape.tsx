@@ -106,7 +106,7 @@ export default function CompetitiveLandscape() {
                       <div className="truncate text-2xs text-ink-500">{c.roleLabel ? `${c.roleLabel}${c.segment && c.segment !== 'Not stated' ? ` · ${c.segment}` : ''}` : c.segment}</div>
                     </div>
                   </div>
-                  {c.roleBasis && <div className="mt-1 text-[10.5px] text-ink-400" title={c.roleBasis}>Role {c.roleBasis.startsWith('tagged') ? 'stated by the AI' : 'classified by MarketRadar from the AI’s wording'}</div>}
+                  {c.roleBasis && <div className="mt-1 text-[10.5px] text-ink-400" title={c.roleBasis}>Role {c.roleBasis.startsWith('tagged') ? 'stated by the AI' : 'classified by Meridian Intelligence from the AI’s wording'}</div>}
                   {(c.profile?.length ?? 0) > 0 && (
                     <ul className="mt-2 space-y-1 text-[11.5px] leading-snug text-ink-700" data-profile={c.id}>
                       {c.profile!.slice(0, 4).map((x, i) => (
@@ -172,7 +172,7 @@ function Matrix({ active, selection, onSelect }: { active: string | null; select
           <Info className="size-3.5 shrink-0" />
           {project.mode === 'live'
             ? project.benchmark
-              ? 'Position computed by MarketRadar from the stated values within each like-for-like comparison (same metric, unit, period and geography), not assessed by the AI.'
+              ? 'Position computed by Meridian Intelligence from the stated values within each like-for-like comparison (same metric, unit, period and geography), not assessed by the AI.'
               : 'Relative position within this peer set, assessed by AI from verified quotations — not a measured score. Unsupported cells are left blank.'
             : 'Relative position within this peer set, analyst-coded from cited sources — not a measured score.'}
         </div>

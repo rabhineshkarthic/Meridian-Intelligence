@@ -1,9 +1,9 @@
-"""Shared-app server: the compiled frontend and the MarketRadar API on one local origin.
+"""Shared-app server: the compiled frontend and the Meridian Intelligence API on one local origin.
 
     MERIDIAN_DATA_DIR=demo_data .venv/bin/python -m app.demo_gateway                    (scripts/run_demo.sh)
     MERIDIAN_DATA_DIR=friends_data .venv/bin/python -m app.demo_gateway --mode friends  (scripts/run_friends.sh)
 
-- /api/* is passed in-process to the MarketRadar API in demo mode (no API key, allowlisted routes only) or friends mode
+- /api/* is passed in-process to the Meridian Intelligence API in demo mode (no API key, allowlisted routes only) or friends mode
   (signed-in users only, ownership checked on every request).
 - Every other path serves only files that exist in the compiled frontend (dist/), indexed once at startup, so
   .env, databases, source code, logs and anything outside dist/ cannot be requested. Other extension-less paths
@@ -86,7 +86,7 @@ def create_gateway(api_app, dist: Path):
     async def gateway(scope, receive, send):
         if scope["type"] == "lifespan":
             return await api_app(scope, receive, send)
-        if scope["type"] != "http":  # WebSockets are not used by MarketRadar and are refused.
+        if scope["type"] != "http":  # WebSockets are not used by Meridian Intelligence and are refused.
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
             return
@@ -115,7 +115,7 @@ def create_gateway(api_app, dist: Path):
 def main() -> None:
     import argparse
 
-    ap = argparse.ArgumentParser(description="Serve a shared MarketRadar app on 127.0.0.1.")
+    ap = argparse.ArgumentParser(description="Serve a shared Meridian Intelligence app on 127.0.0.1.")
     ap.add_argument("--mode", choices=("demo", "friends"), default="demo",
                     help="demo = read-only, no API key; friends = invite-only accounts with a per-user AI allowance")
     ap.add_argument("--port", type=int, default=int(os.environ.get("MERIDIAN_DEMO_PORT", 0)) or None)
@@ -168,7 +168,7 @@ def main() -> None:
         label = (f"invite-only friends app ({f'{s.analyses_per_user} analyses per person' if s.analyses_per_user else 'no limit on the number of analyses'}, ${s.shared_budget_usd:.2f} shared budget, "
                  f"${s.max_cost_per_analysis_usd:.2f} per analysis)")
     gateway = create_gateway(api_app, Path(a.dist))
-    print(f"MarketRadar {label} on http://127.0.0.1:{port}")
+    print(f"Meridian Intelligence {label} on http://127.0.0.1:{port}")
     uvicorn.run(gateway, host="127.0.0.1", port=port, server_header=False, date_header=False, proxy_headers=False,
                 ws="none", log_level="info", log_config=log_config())
 

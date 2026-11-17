@@ -75,6 +75,7 @@ interface WorkspaceState {
   removeSource: (sourceId: string) => Promise<void>
   updateSource: (sourceId: string, patch: Parameters<typeof api.updateSource>[2]) => Promise<void>
   runAnalysis: (req: AnalysisRequest) => Promise<{ cached: boolean; run: RunInfo } | null>
+  runSynthesis: (body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => Promise<RunInfo>
   /** Resume the failed, skipped or unfinished tasks of a workflow run under a new approval. Completed tasks are not sent again. */
   resumeWorkflow: (runId: string, body: { includeUncertain: boolean; refresh: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) => Promise<RunInfo>
   activeRun: RunInfo | null
@@ -206,7 +207,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (online === false && isLive) {
       setProjectIdState(demoProjects[0].id)
-      setNotice({ tone: 'error', text: 'The MarketRadar backend is not reachable, so live projects are unavailable. Showing the demonstration project.' })
+      setNotice({ tone: 'error', text: 'The Meridian Intelligence backend is not reachable, so live projects are unavailable. Showing the demonstration project.' })
     }
   }, [online, isLive])
 
@@ -521,6 +522,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // Modular workflow: a duplicate (same approval key) returns the run already started, never a second paid run.
         const r = await api.startWorkflow(projectId, {
           question: req.question, questionId: req.questionId ?? undefined, sourceIds: req.sourceIds, model: req.model, modules: req.workflow.modules,
+          focus: req.workflow.focus, repair: req.workflow.repair,
           confirmedMaxCostUsd: req.confirmedMaxCostUsd ?? 0, idempotencyKey: req.workflow.idempotencyKey,
         })
         return { run: r.run, cached: false }
@@ -548,6 +550,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       return res
     },
     [projectId, writable, guard, loadLive, navigate],
+  )
+
+  const runSynthesis = useCallback(
+    async (body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => {
+      writable(projectId)
+      // Grand Synthesis: one approval; the same key makes a repeated request return the run already started.
+      const r = await api.startSynthesis(projectId, body)
+      setActiveRun(r.run)
+      navigate(`/run/${r.run.id}`)
+      return r.run
+    },
+    [projectId, writable, navigate],
   )
 
   const resumeWorkflow = useCallback(
@@ -585,6 +599,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     removeSource,
     updateSource,
     runAnalysis,
+    runSynthesis,
     resumeWorkflow,
     activeRun,
     launch,

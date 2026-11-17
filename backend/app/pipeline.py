@@ -85,13 +85,13 @@ def _clean_inputs(question: str, source_ids: list[str]) -> tuple[str, list[str]]
     return question, source_ids
 
 
-# Share of the model's cheaper-rate prompt limit a request may fill, by MarketRadar's conservative local estimate.
+# Share of the model's cheaper-rate prompt limit a request may fill, by Meridian Intelligence's conservative local estimate.
 FOCUS_TARGET = 0.95
 
 
 def prompt_budget(model: str, question: str, doc_ids: list[str]) -> int:
     """Estimated tokens available for document passages: below the model's long-context price threshold (where the
-    whole request would cost five times more) and MarketRadar's input limit, after instructions, schema and question."""
+    whole request would cost five times more) and Meridian Intelligence's input limit, after instructions, schema and question."""
     s = config.settings
     m = config.MODEL_CATALOG.get(model) or config.MODEL_CATALOG[s.default_model]
     ceiling = min(m.long_context_threshold or s.max_input_tokens, s.max_input_tokens)
@@ -106,8 +106,8 @@ def prepare_documents(conn, project_id: str, question: str, source_ids: list[str
     if not selection["passagesSelected"]:
         raise PipelineError(
             422,
-            f"No passage of the selected documents fits within MarketRadar's limit of {min(config.settings.max_input_tokens, 10**9):,} prompt tokens "
-            "for one analysis. Select fewer or smaller documents. MarketRadar never truncates passages. No request was sent.",
+            f"No passage of the selected documents fits within Meridian Intelligence's limit of {min(config.settings.max_input_tokens, 10**9):,} prompt tokens "
+            "for one analysis. Select fewer or smaller documents. Meridian Intelligence never truncates passages. No request was sent.",
         )
     return all_docs, sent, selection
 
@@ -164,7 +164,7 @@ def build_estimate(conn, project_id: str, question: str, source_ids: list[str], 
             "You must confirm long-context pricing to run it."
         )
     if over_limit:
-        warnings.append(f"The prompt is estimated at {prompt_tokens:,} tokens, above MarketRadar's limit of {s.max_input_tokens:,} (MERIDIAN_MAX_INPUT_TOKENS).")
+        warnings.append(f"The prompt is estimated at {prompt_tokens:,} tokens, above Meridian Intelligence's limit of {s.max_input_tokens:,} (MERIDIAN_MAX_INPUT_TOKENS).")
     if cost["maxCostUsd"] > s.max_cost_per_analysis_usd:
         warnings.append(f"The maximum cost exceeds the per-analysis cap of ${s.max_cost_per_analysis_usd:.2f} (MERIDIAN_MAX_COST_PER_ANALYSIS_USD).")
     if cost["maxCostUsd"] > left:
@@ -176,13 +176,13 @@ def build_estimate(conn, project_id: str, question: str, source_ids: list[str], 
         reduction = [
             f"Deselect the largest sources: {big}.",
             "Split the collection into separate analyses by theme, competitor or region, and compare the results.",
-            "MarketRadar never truncates documents silently; removing a source means its evidence is not considered.",
+            "Meridian Intelligence never truncates documents silently; removing a source means its evidence is not considered.",
         ]
     return {
         "model": model, "modelLabel": m.label, "method": "conservative-local",
         "methodNote": (
             f"Estimated locally at {budget.CHARS_PER_TOKEN:g} characters per token, which overestimates typical English text. "
-            "Before the paid request, MarketRadar asks Anthropic's free token-counting endpoint for the exact prompt size and stops if the "
+            "Before the paid request, Meridian Intelligence asks Anthropic's free token-counting endpoint for the exact prompt size and stops if the "
             "exact maximum cost is higher than the amount you confirmed."
         ),
         **cost,
@@ -318,7 +318,7 @@ def _check_estimate(est: dict, confirmed: float | None, allow_long_context: bool
     if est["exceedsInputLimit"]:
         raise PipelineError(
             422,
-            f"The selected sources are estimated at {est['promptTokens']:,} prompt tokens, above MarketRadar's limit of {est['maxInputTokens']:,}. "
+            f"The selected sources are estimated at {est['promptTokens']:,} prompt tokens, above Meridian Intelligence's limit of {est['maxInputTokens']:,}. "
             + " ".join(est["reduction"]),
         )
     if confirmed is None:
@@ -413,7 +413,7 @@ def _call_anthropic(run: dict, docs: list[PromptDocument]) -> tuple[AnalysisOutp
         conn.execute("UPDATE runs SET counted_input_tokens=? WHERE id=?", (counted, run_id))
     reserved = run["max_cost_usd"] or 0.0
     if counted > config.settings.max_input_tokens:
-        raise LLMError("budget", f"Anthropic counted {counted:,} prompt tokens, above MarketRadar's limit of {config.settings.max_input_tokens:,}. No paid request was sent.")
+        raise LLMError("budget", f"Anthropic counted {counted:,} prompt tokens, above Meridian Intelligence's limit of {config.settings.max_input_tokens:,}. No paid request was sent.")
     if exact["longContext"] and not run["long_context"]:
         raise LLMError(
             "budget",
@@ -521,7 +521,7 @@ def _staged_estimate(conn, project_id: str, question: str, source_ids: list[str]
         "model": model, "modelLabel": m.label, "method": "conservative-local", "analysisMode": "staged",
         "methodNote": (
             f"Three requests (one per stage), each estimated locally at {budget.CHARS_PER_TOKEN:g} characters per token, which overestimates typical "
-            "English text; stages 2 and 3 include a fixed allowance for the stage-1 findings they receive. Before each request MarketRadar asks "
+            "English text; stages 2 and 3 include a fixed allowance for the stage-1 findings they receive. Before each request Meridian Intelligence asks "
             "Anthropic's free token-counting endpoint for its exact size and sends it only if the cost so far plus that stage's exact maximum stays "
             "within the amount you approved. No stage is retried automatically."
         ),
@@ -866,7 +866,7 @@ def revalidate_run(run_id: str) -> dict:
         if src["status"] != "completed":
             raise PipelineError(409, "Only completed runs can be re-checked.")
         if not src.get("raw_output"):
-            raise PipelineError(409, f"{'R' + str(src['seq'])} was made before MarketRadar saved raw responses, so it cannot be re-checked locally. A new analysis is needed.")
+            raise PipelineError(409, f"{'R' + str(src['seq'])} was made before Meridian Intelligence saved raw responses, so it cannot be re-checked locally. A new analysis is needed.")
         project_id = src["project_id"]
         source_ids = db.loads(src["source_ids"], [])
         try:
@@ -957,7 +957,11 @@ def carry_over_reviews(conn, project_id: str, run_id: str, analysis: dict) -> No
 def run_public(r: dict) -> dict:
     model = config.MODEL_CATALOG.get(r["model"])
     validation = db.loads(r.get("validation"), None)
+    plan = ((db.loads(r.get("raw_output"), {}) or {}).get("plan") or {}) if r.get("raw_format") == "workflow-v1" else {}
     return {
+        # Focus areas assessed (None: an analysis made before focus areas existed) and, for a Grand Synthesis, what it combined.
+        "focus": [f["label"] for f in plan["focus"]["selected"]] if plan.get("focus") else None,
+        "synthesisOf": [{"alias": x["alias"], "runId": x["runId"], "runLabel": x["runLabel"]} for x in plan["synthesis"]["sources"]] if plan.get("synthesis") else None,
         "id": r["id"], "label": f"R{r['seq']}", "projectId": r["project_id"], "status": r["status"], "stage": r["stage"],
         "provider": r["provider"], "isMock": r["provider"] == "mock", "model": r["model"],
         "modelLabel": model.label if model else ("Mock (no AI)" if r["provider"] == "mock" else r["model"]),

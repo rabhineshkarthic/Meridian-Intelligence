@@ -1,8 +1,8 @@
-"""Backups of MarketRadar's data, local only: databases (online backup), uploads and archives, with a checksum manifest.
+"""Backups of Meridian Intelligence's data, local only: databases (online backup), uploads and archives, with a checksum manifest.
 
   backup   [--dest DIR] [--keep N]   both apps' data (local workspace and team app) into DIR/marketradar-<UTC time>/
   verify   DIR                       checksums and SQLite integrity of one backup
-  restore-test DIR                   restore into a temporary folder and read every project with MarketRadar's code
+  restore-test DIR                   restore into a temporary folder and read every project with Meridian Intelligence's code
 
 Default destination: backend/backups/auto (on this machine). For a copy on another device, pass --dest to a mounted
 external or network drive; see docs/OPERATIONS.md. Nothing is uploaded anywhere by this script.

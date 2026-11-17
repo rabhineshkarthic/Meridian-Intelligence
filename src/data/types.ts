@@ -34,7 +34,7 @@ export interface Excerpt {
 
 export interface Source {
   id: string
-  /** Live projects: one of MarketRadar's bundled synthetic sample documents. */
+  /** Live projects: one of Meridian Intelligence's bundled synthetic sample documents. */
   synthetic?: boolean
   title: string
   publisher: string
@@ -81,6 +81,9 @@ export type FindingCategory =
   | 'Supply chain'
   | 'Consumer'
   | 'Business model'
+  | 'Risk'
+  | 'Product'
+  | 'Strategy'
 
 export type Stance = 'supports' | 'contradicts' | 'context'
 
@@ -120,6 +123,8 @@ export interface Finding {
   independence?: Independence
   /** Workflow runs: the module that produced the finding, its period, deterministic checks and related claims. */
   module?: string
+  /** Grand Synthesis: the earlier analyses (A1, A2…) and their finding IDs this finding comes from. */
+  origins?: { alias: string; runId: string; runLabel: string; findingId: string }[]
   period?: string
   checks?: { kind: string; text: string }[]
   relatedTo?: string[]
@@ -293,6 +298,7 @@ export interface Project {
   aiLimitations?: string
   priorityFindings?: string[]
   workflow?: WorkflowSummary | null
+  synthesisThemes?: SynthesisTheme[] | null
   systemNotes?: { at: string; text: string; changes: string[]; state?: 'current' | 'resolved' }[]
   /** Workflow runs: revised figures and differences of definition, period or geography (not contradictions). */
   sourceDifferences?: Contradiction[]
@@ -332,7 +338,7 @@ export interface DocumentCoverage {
   perSource: Record<string, { sent: number; cited: number; indexed: number }>
 }
 
-export type ModuleStatus = 'verified' | 'limited' | 'incomplete' | 'insufficient' | 'failed' | 'not_started' | 'not_applicable'
+export type ModuleStatus = 'verified' | 'limited' | 'incomplete' | 'insufficient' | 'failed' | 'not_started' | 'not_applicable' | 'not_selected'
 
 export interface WorkflowModule {
   key: string
@@ -349,6 +355,48 @@ export interface WorkflowSummary {
   modules: WorkflowModule[]
   outcome: 'complete' | 'incomplete'
   incompleteModules: string[]
+  /** The focus areas this analysis assessed and those it did not (null: made before focus areas existed). */
+  scope?: AnalysisScope | null
+  /** Grand Synthesis only: the earlier analyses it combined. */
+  synthesis?: SynthesisInfo | null
+}
+
+export interface AnalysisScope {
+  selected: { key: string; label: string; purpose: string }[]
+  notSelected: { key: string; label: string }[]
+}
+
+export interface SynthesisSource {
+  alias: string
+  runId: string
+  runLabel: string
+  question: string
+  completedAt: string
+  focus: string[]
+  outcome: string | null
+  limitations: string
+  findings: number
+}
+
+export interface SynthesisInfo {
+  sources: SynthesisSource[]
+  duplicatesMerged: number
+  importedFindings: number
+  coveredFocus: string[]
+  warnings: string[]
+}
+
+/** Grand Synthesis: a connection between findings of different perspectives or earlier analyses (AI interpretation). */
+export interface SynthesisTheme {
+  id: string
+  title: string
+  text: string
+  detail: string
+  type: string
+  strength: string
+  findingIds: string[]
+  modules: string[]
+  analyses: string[]
 }
 
 export interface BenchmarkCell {
@@ -364,7 +412,7 @@ export interface BenchmarkCell {
   evidence: string[]
   sourceIds: string[]
   position: 'advantage' | 'parity' | 'gap' | null
-  /** Display fields computed by MarketRadar from the compared cells (neutral rank, market context, small base). */
+  /** Display fields computed by Meridian Intelligence from the compared cells (neutral rank, market context, small base). */
   rank?: number
   rankOf?: number
   rankLabel?: string
@@ -448,7 +496,7 @@ export interface RunUsage {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
-  /** Calculated by MarketRadar from Anthropic-reported token counts at list prices; an estimate, not an invoice. */
+  /** Calculated by Meridian Intelligence from Anthropic-reported token counts at list prices; an estimate, not an invoice. */
   costUsd: number
   servedBy: string | null
   /** Maximum possible cost reserved against the local budget before the request. */
@@ -474,6 +522,10 @@ export interface RunBilling {
 
 export interface RunInfo {
   id: string
+  /** Focus areas assessed (null: made before focus areas existed). */
+  focus?: string[] | null
+  /** Grand Synthesis: the earlier analyses it combined. */
+  synthesisOf?: { alias: string; runId: string; runLabel: string }[] | null
   rawSaved?: boolean
   promptVersion?: string
   schemaHash?: string | null
@@ -520,7 +572,7 @@ export interface AnalysisInfo {
   stale: string[]
   /** Requested versus returned analytical categories, from the saved response (read-only check). */
   completeness?: Completeness | null
-  /** IDs of sources that are MarketRadar's bundled synthetic sample documents. */
+  /** IDs of sources that are Meridian Intelligence's bundled synthetic sample documents. */
   syntheticSources?: string[]
   validation: {
     citations: RunInfo['citations']

@@ -126,7 +126,7 @@ def test_runs_without_raw_response_cannot_be_rechecked(client):
     with db.connect() as conn:
         conn.execute("UPDATE runs SET raw_output=NULL WHERE id=?", (run["id"],))
     r = client.post(f"/api/runs/{run['id']}/revalidate")
-    assert r.status_code == 409 and "before MarketRadar saved raw responses" in r.json()["detail"]
+    assert r.status_code == 409 and "before Meridian Intelligence saved raw responses" in r.json()["detail"]
 
 
 def test_database_is_owner_only(client):

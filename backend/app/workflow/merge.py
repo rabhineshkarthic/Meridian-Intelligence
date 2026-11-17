@@ -262,16 +262,16 @@ _CONTRA_TYPES = {"contradiction": "contradiction", "revision": "revision", "defi
 
 
 def company_role(rec: dict) -> tuple[str, str]:
-    """The company's role in the market of the question: the role the model tagged, else MarketRadar's reading of the record's
+    """The company's role in the market of the question: the role the model tagged, else Meridian Intelligence's reading of the record's
     own wording (disclosed). Industry-neutral: a direct competitor, a supplier, a customer, a partner or other."""
     tg = C.tags(rec).get("type", "").lower().strip()
     if tg in _ROLE_TAGS:
         return _ROLE_TAGS[tg], "tagged by the AI"
     text = f"{C.tags(rec).get('segment', '')} {rec.get('text', '')}"
     if _SUPPLIER.search(text):
-        return "Supplier", "classified by MarketRadar from the record's wording (\u201c" + _SUPPLIER.search(text).group(0) + "\u201d)"
+        return "Supplier", "classified by Meridian Intelligence from the record's wording (\u201c" + _SUPPLIER.search(text).group(0) + "\u201d)"
     if (m := _COMPETITOR.search(text)):
-        return "Competitor", "classified by MarketRadar from the record's wording (\u201c" + m.group(0) + "\u201d)"
+        return "Competitor", "classified by Meridian Intelligence from the record's wording (\u201c" + m.group(0) + "\u201d)"
     return "Not stated", ""
 
 

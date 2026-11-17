@@ -200,7 +200,7 @@ def generate(docs: list[PromptDocument], question: str) -> AnalysisOutput:
     return AnalysisOutput(
         takeaway=f"Mock analysis of {len(docs)} documents. No AI model was called.",
         executive_summary=(
-            f"This is a mock analysis produced without an AI model, for testing the MarketRadar pipeline. It selected {len(findings)} "
+            f"This is a mock analysis produced without an AI model, for testing the Meridian Intelligence pipeline. It selected {len(findings)} "
             f"sentences from {len(docs)} uploaded documents that overlap with the research question “{question.strip()}”. "
             "Citations are real quotations from the documents, but relevance, relationships and positions were not assessed."
         ),

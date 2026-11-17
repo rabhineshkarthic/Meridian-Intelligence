@@ -4,14 +4,9 @@ import {
   CircleCheck,
   CloudUpload,
   FileText,
-  Lightbulb,
   Loader2,
-  ShieldAlert,
   Sparkles,
-  Swords,
-  TrendingUp,
   X,
-  type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -21,22 +16,15 @@ import { useLibrary } from '@/state/library'
 import { AnalysisPanel } from '@/components/shared/live'
 import { useAuth } from '@/components/layout/AuthGate'
 import { DossierCard, useOpenDossier } from './Library'
+import { FOCUS_AREAS, orderFocus } from '@/lib/focus'
 
-const FOCUS: { id: string; label: string; hint: string; phrase: string; icon: LucideIcon }[] = [
-  { id: 'competitors', label: 'Competitors', hint: 'Who is moving, and how they compare', phrase: 'competitor positioning', icon: Swords },
-  { id: 'trends', label: 'Market trends', hint: 'Direction and momentum of the market', phrase: 'market trends', icon: TrendingUp },
-  { id: 'risks', label: 'Risks', hint: 'Threats, uncertainties and contradictions', phrase: 'risks', icon: ShieldAlert },
-  { id: 'strategy', label: 'Strategy', hint: 'What it means and what to do next', phrase: 'strategic implications', icon: Lightbulb },
-]
+const FOCUS = FOCUS_AREAS
 const FALLBACK_ACCEPT = ['.pdf', '.docx', '.txt', '.md', '.markdown']
 
-/** The research question sent to the existing analysis workflow: the analyst's question plus the chosen focus areas. */
-export function missionQuestion(question: string, focus: string[]) {
-  const q = question.trim()
-  const phrases = FOCUS.filter((f) => focus.includes(f.id)).map((f) => f.phrase)
-  if (!phrases.length) return q
-  const list = phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(', ')} and ${phrases[phrases.length - 1]}`
-  return `${q} Focus on ${list}.`
+/** The research question as the analyst wrote it. The focus areas are no longer added to it: they are sent with the
+ *  analysis and decide which tasks run. */
+export function missionQuestion(question: string, _focus?: string[]) {
+  return question.trim()
 }
 
 function defaultName(question: string) {
@@ -82,7 +70,7 @@ export default function Launchpad() {
   const fullQuestion = missionQuestion(question, focus)
   const offline = backend.online === false
   const demo = !!cfg?.demoMode
-  const canPrepare = stage === 'compose' && files.length > 0 && question.trim().length >= 8 && fullQuestion.length <= 1000 && !offline && !demo
+  const canPrepare = stage === 'compose' && files.length > 0 && question.trim().length >= 8 && fullQuestion.length <= 1000 && focus.length > 0 && !offline && !demo
 
   const prepare = async () => {
     setStage('preparing')
@@ -112,7 +100,7 @@ export default function Launchpad() {
             <span>
               {demo
                 ? 'This shared demo is read-only: new analyses are turned off. Explore the saved dossiers in the Intelligence Library.'
-                : 'The MarketRadar backend is not reachable, so a new analysis cannot be started right now.'}{' '}
+                : 'The Meridian Intelligence backend is not reachable, so a new analysis cannot be started right now.'}{' '}
               <Link to="/library" className="font-medium underline">
                 Open the Intelligence Library
               </Link>
@@ -121,7 +109,7 @@ export default function Launchpad() {
         )}
 
         <div className="grid gap-5 lg:grid-cols-[1.05fr_1fr]">
-          <StudioCard n="01" title="Evidence" subtitle="The documents MarketRadar reads and cites. Nothing is sent to the AI until you confirm the cost.">
+          <StudioCard n="01" title="Evidence" subtitle="The documents Meridian Intelligence reads and cites. Nothing is sent to the AI until you confirm the cost.">
             <DropZone disabled={stage !== 'compose' || offline || demo} onFiles={addFiles} accept={accept.join(',')} maxMb={maxMb} />
             {refused.length > 0 && (
               <ul className="mt-3 space-y-1">
@@ -148,8 +136,14 @@ export default function Launchpad() {
                 />
               </Field>
               <div>
-                <div className="eyebrow text-paper-ink">Focus areas</div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="eyebrow text-paper-ink">Focus areas</div>
+                  <button type="button" disabled={stage !== 'compose'} className="text-[11px] font-medium text-accent-700 hover:underline disabled:opacity-50" onClick={() => setFocus(focus.length === FOCUS.length ? [] : FOCUS.map((f) => f.id))}>
+                    {focus.length === FOCUS.length ? 'Clear' : 'Select all seven'}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-paper-ink">Choose one, several or all seven. Only the selected areas are analysed, reported and charged.</p>
+                <div className="mt-2 grid grid-cols-2 gap-2" data-focus-cards>
                   {FOCUS.map((f) => {
                     const on = focus.includes(f.id)
                     return (
@@ -157,6 +151,7 @@ export default function Launchpad() {
                         key={f.id}
                         type="button"
                         aria-pressed={on}
+                        data-focus={f.id}
                         disabled={stage !== 'compose'}
                         onClick={() => setFocus((l) => (on ? l.filter((x) => x !== f.id) : [...l, f.id]))}
                         className={cn(
@@ -197,9 +192,11 @@ export default function Launchpad() {
               <div className="mt-0.5 text-xs text-navy-300">
                 {files.length === 0
                   ? 'Add at least one document to begin.'
+                  : focus.length === 0
+                    ? 'Select at least one focus area.'
                   : question.trim().length < 8
                     ? 'Write the research question the analysis should answer.'
-                    : 'Next: MarketRadar uploads and reads your documents, then shows the exact cost before any AI request.'}
+                    : 'Next: Meridian Intelligence uploads and reads your documents, then shows the exact cost before any AI request.'}
               </div>
             </div>
             <button
@@ -220,6 +217,8 @@ export default function Launchpad() {
                 <div>
                   <div className="eyebrow text-paper-ink">Mission</div>
                   <p className="mt-1.5 font-serif text-[15px] leading-snug text-navy-900">{fullQuestion}</p>
+                  <div className="eyebrow mt-4 text-paper-ink">Focus areas</div>
+                  <p className="mt-1 text-sm text-navy-900">{FOCUS.filter((f) => focus.includes(f.id)).map((f) => f.label).join(' · ')}</p>
                   <div className="eyebrow mt-5 text-paper-ink">Extracted documents</div>
                   <ul className="mt-2 space-y-1.5">
                     {project.sources.map((s) => (
@@ -247,7 +246,7 @@ export default function Launchpad() {
                   </Link>
                 </div>
                 <div className="rounded-lg border border-line bg-white p-4">
-                  <AnalysisPanel />
+                  <AnalysisPanel initialFocus={orderFocus(focus)} />
                 </div>
               </div>
             </StudioCard>
@@ -282,12 +281,12 @@ function Hero() {
       <div className="pointer-events-none absolute -right-24 -top-24 size-[340px] rounded-full bg-accent-400/10 blur-3xl" />
       <div className="relative mx-auto max-w-[1180px] px-5 pb-8 pt-10 md:px-8 md:pt-12">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-2xs font-semibold uppercase tracking-[0.14em] text-accent-700">MarketRadar Studio · Research Launchpad</div>
+          <div className="text-2xs font-semibold uppercase tracking-[0.14em] text-accent-700">Meridian Intelligence Studio · Research Launchpad</div>
           {friend && <div className="truncate text-xs text-paper-ink">Signed in as <span className="font-medium text-navy-900">{friend.email}</span></div>}
         </div>
         <h1 className="mt-3 font-serif text-[34px] font-semibold leading-[1.05] tracking-[-0.015em] text-navy-900 md:text-[46px]">Turn evidence into advantage.</h1>
         <p className="mt-3 max-w-[600px] text-[15px] leading-relaxed text-paper-ink">
-          Bring your market documents and a sharp question. MarketRadar reads every page, cites its evidence and assembles a consulting-grade intelligence dossier you can verify.
+          Bring your market documents and a sharp question. Meridian Intelligence reads every page, cites its evidence and assembles a consulting-grade intelligence dossier you can verify.
         </p>
         <ol className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
           {steps.map((s, i) => (

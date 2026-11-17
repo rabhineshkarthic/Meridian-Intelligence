@@ -1,5 +1,5 @@
 """Cross-industry offline validation (eval/validation.py): three synthetic scenarios scored with the published rubric.
-These scores test MarketRadar's software with a scripted model; they say nothing about real AI output quality."""
+These scores test Meridian Intelligence's software with a scripted model; they say nothing about real AI output quality."""
 from __future__ import annotations
 
 import pytest

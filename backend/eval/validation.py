@@ -7,7 +7,7 @@ What it does, per scenario in eval/scenarios.py (all SYNTHETIC documents):
    quotation, one figure that is not in its cited passage, a supplier in the company list, a generic "monitor" recommendation
    and an executive limitation that contradicts the recorded module status.
 3. Re-runs the scenario with a failing task (then resumes it) and with a too-small approval (budget stop).
-4. Scores MarketRadar's handling against the scenario's answer key with the rubric below.
+4. Scores Meridian Intelligence's handling against the scenario's answer key with the rubric below.
 
 What it does NOT do: measure the quality of real AI output. A scripted model cannot show how Claude interprets real
 documents; these scores test the software around the model (retrieval, contracts, verification, comparability,
@@ -17,7 +17,7 @@ RUBRIC (each criterion 0-1, the scenario score is their mean; every sub-check is
 - factual_support: the fabricated quotation is rejected; the unsupported figure is flagged; every kept quotation was found in its source.
 - retrieval: answer-key facts that reached the task needing them; answer-key facts present in verified findings.
 - completeness: every module with evidence completed; modules without evidence marked insufficient (nothing invented);
-  executive summary present; the inaccurate AI limitation receives a MarketRadar correction.
+  executive summary present; the inaccurate AI limitation receives a Meridian Intelligence correction.
 - competitors: expected competitors identified; suppliers excluded from comparison; at least one like-for-like comparison;
   every comparison uses one period, geography, unit and level.
 - cross_source: each expected revision, definition difference or contradiction is found and classified as such.
@@ -447,7 +447,7 @@ def main() -> None:
                         print(f"    FAIL {c}: {n}")
     if a.json:
         with open(a.json, "w") as f:
-            json.dump({"note": "Synthetic scenarios with a scripted model: these scores test MarketRadar's software, not real AI output quality.",
+            json.dump({"note": "Synthetic scenarios with a scripted model: these scores test Meridian Intelligence's software, not real AI output quality.",
                        "results": results}, f, indent=1)
 
 

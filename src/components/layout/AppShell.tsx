@@ -55,7 +55,7 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="no-print flex h-[52px] shrink-0 items-center gap-4 border-b border-line bg-white px-6">
             <nav className="flex min-w-0 items-center gap-1.5 text-sm">
-              <span className="truncate text-ink-500">{studio ? 'MarketRadar Studio' : project.shortName}</span>
+              <span className="truncate text-ink-500">{studio ? 'Meridian Intelligence Studio' : project.shortName}</span>
               {!studio && readOnly && <span className="hidden shrink-0 font-mono text-2xs text-ink-400 sm:inline">{project.analysis?.run?.label}</span>}
               <ChevronRight className="size-3.5 shrink-0 text-ink-300" />
               <span className="truncate font-medium text-ink-900">{titles[location.pathname] ?? (location.pathname.startsWith('/run') ? 'Analysis' : '')}</span>

@@ -53,7 +53,7 @@ function steps(run: RunInfo | null, mock: boolean, model: string) {
     { key: 'organise' as const, title: 'Organising the source evidence', text: 'Arranging the selected passages with their document IDs and page references, so every quotation can be traced.' },
     mock
       ? { key: 'count' as const, title: 'Confirming the exact cost', text: 'Not needed: mock run, no AI model is called.', skip: true }
-      : { key: 'count' as const, title: 'Confirming the exact cost', text: 'Anthropic counts the prompt (free of charge). MarketRadar stops here if the exact maximum is above the amount you approved.' },
+      : { key: 'count' as const, title: 'Confirming the exact cost', text: 'Anthropic counts the prompt (free of charge). Meridian Intelligence stops here if the exact maximum is above the amount you approved.' },
     mock
       ? { key: 'analyse' as const, title: 'Cross-source analysis', text: 'Not applicable: the mock provider writes placeholder output for software testing.', skip: true }
       : {
@@ -134,13 +134,13 @@ function LaunchView() {
       <Frame eyebrow={project.name} title="The analysis did not start" tone="error">
         <ErrorBox>
           <span className="font-semibold" data-refusal={launch.error.status ?? 'network'}>
-            {REFUSAL[launch.error.status ?? 0] ?? (launch.error.status === null ? 'The server could not be reached.' : 'Refused by MarketRadar.')}
+            {REFUSAL[launch.error.status ?? 0] ?? (launch.error.status === null ? 'The server could not be reached.' : 'Refused by Meridian Intelligence.')}
           </span>{' '}
           {launch.error.message}
           <p className="mt-2 text-ink-600">
             {launch.error.status !== null
-              ? 'MarketRadar refused the request before anything was sent to the AI, so nothing was charged.'
-              : 'MarketRadar could not confirm whether the request reached the server. Check the Intelligence Library before starting again; nothing is retried automatically.'}
+              ? 'Meridian Intelligence refused the request before anything was sent to the AI, so nothing was charged.'
+              : 'Meridian Intelligence could not confirm whether the request reached the server. Check the Intelligence Library before starting again; nothing is retried automatically.'}
           </p>
         </ErrorBox>
         <Recovery />
@@ -366,7 +366,7 @@ function Processing({
 
       <div className="mx-auto grid max-w-[1100px] gap-5 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className="rounded-lg border border-line bg-white p-5 shadow-panel sm:p-6">
-          <h2 className="mb-4 text-sm font-semibold text-ink-900">What MarketRadar is doing</h2>
+          <h2 className="mb-4 text-sm font-semibold text-ink-900">What Meridian Intelligence is doing</h2>
           <StepList list={list} />
           <p className="mt-5 border-t border-line-soft pt-3 text-[12px] leading-relaxed text-ink-500">
             Steps are marked from the status the server records, without time estimates or percentages. You can leave this page: the analysis continues and its saved status is shown when you come back.
@@ -453,11 +453,11 @@ function PreliminaryKeywords({ projectId, sourceIds }: { projectId: string; sour
 /** How each failure is explained. Kinds come from the backend (error_kind); none of them is guessed from the message text. */
 const FAILURE: Record<string, { title: string; text: string; provider?: boolean }> = {
   overloaded: { title: 'Anthropic is temporarily overloaded', text: 'The AI provider was too busy to process the request (HTTP 529). This is a provider capacity problem, not a budget problem.', provider: true },
-  timeout: { title: 'The AI provider did not respond in time', text: 'Anthropic did not answer within the time limit, so MarketRadar stopped waiting.', provider: true },
-  connection: { title: 'MarketRadar could not reach the AI provider', text: 'The connection to Anthropic failed or dropped during the request.', provider: true },
+  timeout: { title: 'The AI provider did not respond in time', text: 'Anthropic did not answer within the time limit, so Meridian Intelligence stopped waiting.', provider: true },
+  connection: { title: 'Meridian Intelligence could not reach the AI provider', text: 'The connection to Anthropic failed or dropped during the request.', provider: true },
   api: { title: 'The AI provider returned an error', text: 'Anthropic reported a server-side error for this request.', provider: true },
   rate_limit: { title: 'The AI provider is limiting requests', text: 'Anthropic declined the request because too many were sent recently (HTTP 429). Nothing was generated.', provider: true },
-  budget: { title: 'Stopped by a spending safeguard', text: 'Anthropic counted the prompt exactly, and its maximum cost or size was above what you approved or MarketRadar allows. The paid request was not sent.' },
+  budget: { title: 'Stopped by a spending safeguard', text: 'Anthropic counted the prompt exactly, and its maximum cost or size was above what you approved or Meridian Intelligence allows. The paid request was not sent.' },
   too_large: { title: 'Too much text for one request', text: 'Anthropic rejected the request as too large. Select fewer or shorter documents.' },
   truncated: { title: 'The AI response was cut off', text: 'The analysis reached the output limit before it was complete, so it was not saved. Select fewer documents.' },
   invalid_output: { title: 'The AI response could not be used', text: 'The response did not match the analysis format, so nothing was saved.' },
@@ -482,14 +482,14 @@ function chargeText(run: RunInfo): { tone: 'none' | 'known' | 'unknown'; text: s
   if (b.status === 'recorded')
     return {
       tone: 'known',
-      text: `Anthropic reported usage for this request (${b.inputTokens.toLocaleString()} input and ${b.outputTokens.toLocaleString()} output tokens). MarketRadar recorded ≈ ${usd(b.amountUsd)}, calculated at list prices; Anthropic's invoice is authoritative.`,
+      text: `Anthropic reported usage for this request (${b.inputTokens.toLocaleString()} input and ${b.outputTokens.toLocaleString()} output tokens). Meridian Intelligence recorded ≈ ${usd(b.amountUsd)}, calculated at list prices; Anthropic's invoice is authoritative.`,
     }
   if (b.status === 'unverified')
     return {
       tone: 'unknown',
-      text: `Charge unconfirmed. Anthropic returned no usage data, so MarketRadar cannot tell whether anything was billed. Until it is checked, the approved maximum of ${usd(b.reservedUsd)} is counted against the team and overall budgets as a precaution; this is not a confirmed charge.`,
+      text: `Charge unconfirmed. Anthropic returned no usage data, so Meridian Intelligence cannot tell whether anything was billed. Until it is checked, the approved maximum of ${usd(b.reservedUsd)} is counted against the team and overall budgets as a precaution; this is not a confirmed charge.`,
     }
-  return { tone: 'unknown', text: `The approved maximum of ${usd(b.reservedUsd)} is still reserved while MarketRadar settles this run.` }
+  return { tone: 'unknown', text: `The approved maximum of ${usd(b.reservedUsd)} is still reserved while Meridian Intelligence settles this run.` }
 }
 
 /** A workflow run in which no task produced a verified result. Its task record is kept, so it is recoverable here. */

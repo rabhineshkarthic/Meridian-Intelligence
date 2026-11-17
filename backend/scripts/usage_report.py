@@ -32,7 +32,7 @@ for name, db in (("local", BACKEND / "data" / "meridian.sqlite3"), ("team", BACK
             "FROM spend_ledger l LEFT JOIN users u ON u.id = l.user_id GROUP BY 1")}
 report["committedUsd"] = round(total, 6)
 report["remainingUsd"] = round(5.0 - total, 6)
-report["note"] = ("Costs are calculated by MarketRadar from Anthropic-reported tokens at list prices (an estimate, not an invoice). "
+report["note"] = ("Costs are calculated by Meridian Intelligence from Anthropic-reported tokens at list prices (an estimate, not an invoice). "
                   "Requests whose billing was uncertain are counted at their maximum. Team spending is recorded in the team ledger; "
                   "the local app's ledger records the owner's runs.")
 print(json.dumps(report, indent=1))

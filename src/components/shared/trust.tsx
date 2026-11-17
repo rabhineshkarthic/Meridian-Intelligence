@@ -55,7 +55,7 @@ export function CorrectedText({ text, corrections, className }: { text: string; 
             <span className="bg-[#FBEEF3] line-through decoration-[#9C3A5E]/60 decoration-1">{p.text}</span>
             {p.corrections.map((c) => (
               <span key={c.id} className="ml-1 inline rounded border border-[#F2D3DF] bg-white px-1.5 py-px font-sans text-[11px] not-italic text-[#9C3A5E]" data-correction={c.id}>
-                <strong className="font-semibold">{c.kind === 'system' ? 'MarketRadar correction' : 'Analyst correction'}:</strong> {c.text}
+                <strong className="font-semibold">{c.kind === 'system' ? 'Meridian Intelligence correction' : 'Analyst correction'}:</strong> {c.text}
               </span>
             ))}
           </span>
@@ -82,7 +82,7 @@ export function CorrectionsPanel({ printable }: { printable?: boolean }) {
       {active.map((c) => (
         <div key={c.id} className="rounded-md border border-[#F2D3DF] bg-[#FBEEF3] px-3 py-2 text-[12px] text-ink-800 print:break-inside-avoid" data-active-correction={c.id}>
           <div className="flex items-center gap-1.5 font-semibold text-[#9C3A5E]">
-            <ShieldAlert className="size-3.5" /> Active correction · {c.kind === 'system' ? 'MarketRadar consistency check' : c.author}
+            <ShieldAlert className="size-3.5" /> Active correction · {c.kind === 'system' ? 'Meridian Intelligence consistency check' : c.author}
           </div>
           {c.statement && (
             <p className="mt-1 text-ink-600">
@@ -94,7 +94,7 @@ export function CorrectionsPanel({ printable }: { printable?: boolean }) {
       ))}
       {current.map((n) => (
         <div key={n.at} className="rounded-md border border-line bg-canvas px-3 py-2 text-[12px] text-ink-700" data-system-note data-note-state="current">
-          <span className="font-semibold">MarketRadar note (current):</span> {n.text}
+          <span className="font-semibold">Meridian Intelligence note (current):</span> {n.text}
         </div>
       ))}
       {(resolved.length > 0 || history.length > 0) && (

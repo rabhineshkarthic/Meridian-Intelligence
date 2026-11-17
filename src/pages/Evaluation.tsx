@@ -49,8 +49,8 @@ export default function Evaluation() {
               a manual baseline and the AI-assisted times have been recorded for the same brief.
             </p>
             <p className="text-xs text-ink-500">
-              MarketRadar measures AI processing time per run and active time (tab visible, recent interaction) on Sources/Workspace (setup), Evidence Review (verification) and the Brief (preparation & correction). Time the
-              manual baseline separately, for example by having a second analyst prepare the same brief without MarketRadar.
+              Meridian Intelligence measures AI processing time per run and active time (tab visible, recent interaction) on Sources/Workspace (setup), Evidence Review (verification) and the Brief (preparation & correction). Time the
+              manual baseline separately, for example by having a second analyst prepare the same brief without Meridian Intelligence.
             </p>
           </div>
         </Panel>
@@ -101,7 +101,7 @@ function Measured({ state }: { state: EvaluationState }) {
   const c = m.citations
   return (
     <Panel>
-      <PanelHeader icon={<Timer />} title="Measured by MarketRadar" subtitle={`Latest analysis ${m.runLabel} · ${m.provider === 'mock' ? 'mock provider' : m.model}`} />
+      <PanelHeader icon={<Timer />} title="Measured by Meridian Intelligence" subtitle={`Latest analysis ${m.runLabel} · ${m.provider === 'mock' ? 'mock provider' : m.model}`} />
       <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
         <Stat label="AI processing" value={min(m.aiProcessingS)} hint="Wall-clock time of the run" />
         <Stat label="Setup (active)" value={min(m.setupS)} hint="Sources & Workspace pages, all runs" />
@@ -185,7 +185,7 @@ function RecordForm({ state, onSaved }: { state: EvaluationState; onSaved: () =>
           <span className="eyebrow">Label</span>
           <input value={f.label} onChange={(e) => set('label')(e.target.value)} placeholder="e.g. Heat pump brief, analyst A vs analyst B" className="mt-1 h-8 w-full rounded-md border border-line-strong bg-white px-2.5 text-sm text-ink-900 focus:border-accent-400 focus:outline-none" />
         </label>
-        <NumberField label="Manual baseline (min)" value={f.manualBaselineMin} onChange={set('manualBaselineMin')} hint="Same brief prepared without MarketRadar" />
+        <NumberField label="Manual baseline (min)" value={f.manualBaselineMin} onChange={set('manualBaselineMin')} hint="Same brief prepared without Meridian Intelligence" />
         <NumberField label="Setup (min)" value={f.setupMin} onChange={set('setupMin')} hint="Uploading, defining the question" />
         <NumberField label="AI processing (s)" value={f.aiProcessingS} onChange={set('aiProcessingS')} hint="From the run" />
         <NumberField label="Human verification (min)" value={f.verificationMin} onChange={set('verificationMin')} hint="Evidence Review" />

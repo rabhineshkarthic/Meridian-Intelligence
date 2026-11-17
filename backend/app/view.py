@@ -64,7 +64,7 @@ def window(text: str, quote: str, pad: int = 220) -> tuple[str, str]:
 
 
 SAMPLES_DIR = config.BACKEND_DIR / "samples"
-SYNTHETIC_NOTE = "Synthetic sample document bundled with MarketRadar for testing (fictional companies and figures)."
+SYNTHETIC_NOTE = "Synthetic sample document bundled with Meridian Intelligence for testing (fictional companies and figures)."
 
 
 @lru_cache(maxsize=1)
@@ -80,7 +80,7 @@ _word_cache: dict[tuple[str, str, str], int] = {}
 
 
 def count_words(text: str) -> int:
-    """Extracted words: whitespace-separated tokens of the stored passage text (what MarketRadar can cite)."""
+    """Extracted words: whitespace-separated tokens of the stored passage text (what Meridian Intelligence can cite)."""
     return len(text.split())
 
 
@@ -362,11 +362,11 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         "aiLimitations": a.get("aiLimitations", ""),
         "priorityFindings": a.get("priorityFindings", []),
         "workflow": _workflow_view(a.get("workflow"), run),
-        # Notes MarketRadar recorded on a workflow run (for example a local re-check under corrected rules), newest first,
+        # Notes Meridian Intelligence recorded on a workflow run (for example a local re-check under corrected rules), newest first,
         # each marked current or resolved (written before later work on the run).
         "systemNotes": trust.classify_notes(conn, run, (db.loads(run.get("raw_output"), {}) or {}).get("notes", []))
         if run and run.get("raw_format") == "workflow-v1" else [],
-        # Corrections shown beside the statements they correct: analyst-recorded, plus MarketRadar's consistency checks.
+        # Corrections shown beside the statements they correct: analyst-recorded, plus Meridian Intelligence's consistency checks.
         "corrections": (trust.stored_corrections(conn, run["id"]) + trust.limitation_corrections(a.get("aiLimitations", ""), (a.get("workflow") or {}).get("modules", [])))
         if run else [],
         # Documents uploaded, indexed, selected, sent to the AI and cited by verified evidence.

@@ -4,7 +4,7 @@ Team workspace (the default in friends mode): every signed-in member can read an
 creator is kept for attribution only. Permanent deletion is limited to the workspace administrators.
 
 Why not the tunnel: a protected Cloudflare Quick Tunnel checks the visitor's email inside cloudflared and strips the
-credentials before forwarding, so the app receives no identity it can verify. MarketRadar therefore never trusts an
+credentials before forwarding, so the app receives no identity it can verify. Meridian Intelligence therefore never trusts an
 email, name or identity header sent by the browser or the network. Identity comes only from:
 
 - an invite code the owner creates locally (scripts/friends_admin.py) for one email address and sends privately to
@@ -331,7 +331,7 @@ def send_code(pending: str | None, ip: str | None) -> dict:
         conn.execute("BEGIN IMMEDIATE")
         c = _challenge(conn, pending, now)
         if not c:
-            raise AuthError(401, "This sign-in has expired. Open your personal MarketRadar link again.")
+            raise AuthError(401, "This sign-in has expired. Open your personal Meridian Intelligence link again.")
         if c["sent_at"] and now - datetime.fromisoformat(c["sent_at"]) < timedelta(seconds=RESEND_SECONDS):
             raise AuthError(429, "A code was sent less than a minute ago. Check your inbox (and spam folder) before asking for another.")
         if _over(conn, "send_account_15m", now, user_id=c["user_id"]) or _over(conn, "send_account_day", now, user_id=c["user_id"]):
@@ -339,7 +339,7 @@ def send_code(pending: str | None, ip: str | None) -> dict:
         if _over(conn, "send_ip_hour", now, ip=ipk) or _over(conn, "send_all_day", now):
             raise AuthError(429, "Too many codes were requested. Wait a while and try again.")
         if _over(conn, "sendfail_account_15m", now, user_id=c["user_id"]) or _over(conn, "sendfail_ip_hour", now, ip=ipk):
-            raise AuthError(503, "MarketRadar could not send your sign-in code right now. Please try again in a few minutes.")
+            raise AuthError(503, "Meridian Intelligence could not send your sign-in code right now. Please try again in a few minutes.")
         expires = now + timedelta(minutes=CODE_MINUTES)
         conn.execute(
             "UPDATE login_challenges SET code_hash=?, code_expires_at=?, sent_at=?, attempts=0, expires_at=? WHERE id=?",
@@ -357,7 +357,7 @@ def send_code(pending: str | None, ip: str | None) -> dict:
             conn.execute("UPDATE login_challenges SET code_hash=NULL, code_expires_at=NULL, sent_at=NULL WHERE id=?", (cid,))
             conn.execute("DELETE FROM auth_events WHERE id=?", (event_id,))
             _event(conn, "sendfail", _now(), uid, ipk)
-        raise AuthError(503, "MarketRadar could not send your sign-in code right now. Please try again in a few minutes.") from e
+        raise AuthError(503, "Meridian Intelligence could not send your sign-in code right now. Please try again in a few minutes.") from e
     return pending_status(pending) or {}
 
 
@@ -370,7 +370,7 @@ def verify_code(pending: str | None, code: str, ip: str | None) -> tuple[str, di
         conn.execute("BEGIN IMMEDIATE")
         c = _challenge(conn, pending, now)
         if not c:
-            raise AuthError(401, "This sign-in has expired. Open your personal MarketRadar link again.")
+            raise AuthError(401, "This sign-in has expired. Open your personal Meridian Intelligence link again.")
         if _over(conn, "wrong_account_hour", now, user_id=c["user_id"]) or _over(conn, "wrong_ip_hour", now, ip=ipk):
             raise AuthError(429, "Too many incorrect codes. Wait an hour, or contact the workspace owner.")
         if not c["code_hash"] or c["code_expires_at"] <= _iso(now):

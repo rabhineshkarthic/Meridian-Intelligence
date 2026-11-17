@@ -43,7 +43,7 @@ _OK_STATUSES = ("verified", "limited")
 
 def limitation_corrections(limitations: str, modules: list[dict]) -> list[dict]:
     """System corrections for the AI-stated limitations: a sentence that says a module is incomplete, failed or out of date
-    while MarketRadar's recorded status for that module is completed. The AI text is kept; the correction sits beside it."""
+    while Meridian Intelligence's recorded status for that module is completed. The AI text is kept; the correction sits beside it."""
     if not limitations or not modules:
         return []
     status = {m["key"]: m for m in modules}
@@ -58,9 +58,9 @@ def limitation_corrections(limitations: str, modules: list[dict]) -> list[dict]:
         if wrong and len(wrong) == len(named):
             out.append({
                 "id": f"SC-{len(out) + 1}", "kind": "system", "target": "aiLimitations", "status": "active", "statement": sent,
-                "text": "Inaccurate: MarketRadar's recorded status is " + "; ".join(f"{m['label']}: {MODULE_STATUS_LABELS.get(m['status'], m['status']).lower()}" for m in wrong)
+                "text": "Inaccurate: Meridian Intelligence's recorded status is " + "; ".join(f"{m['label']}: {MODULE_STATUS_LABELS.get(m['status'], m['status']).lower()}" for m in wrong)
                         + ". The AI wrote this sentence before or without that status; its text is kept unchanged.",
-                "author": "MarketRadar consistency check", "at": None,
+                "author": "Meridian Intelligence consistency check", "at": None,
             })
     return out
 
@@ -75,7 +75,7 @@ def stored_corrections(conn, run_id: str) -> list[dict]:
 
 
 def classify_notes(conn, run: dict, notes: list[dict]) -> list[dict]:
-    """MarketRadar notes on a workflow run, newest first. A note written before the run's latest approval was settled
+    """Meridian Intelligence notes on a workflow run, newest first. A note written before the run's latest approval was settled
     describes a problem that later work addressed: it is history ("resolved"), not a current issue."""
     last = conn.execute("SELECT MAX(created_at) FROM workflow_auth WHERE run_id=?", (run["id"],)).fetchone()[0] if \
         conn.execute("SELECT 1 FROM sqlite_master WHERE name='workflow_auth'").fetchone() else None

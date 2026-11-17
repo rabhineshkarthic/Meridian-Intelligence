@@ -4,7 +4,7 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, MinusCircle, Play, RotateCcw, ShieldAlert, XCircle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { BenchmarkGroup, Finding, ModuleStatus, WorkflowModule } from '@/data/types'
+import type { AnalysisScope, BenchmarkGroup, Finding, ModuleStatus, WorkflowModule } from '@/data/types'
 import { api, type ResumePlan, type WorkflowDetail, type WorkflowPlan, type WorkflowTask } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { costLabel, correctionsFor, rankText } from '@/lib/trust'
@@ -24,6 +24,7 @@ export const moduleMeta: Record<ModuleStatus, { label: string; cls: string; icon
   failed: { label: 'Failed', cls: 'text-[#9C3A5E]', icon: XCircle },
   not_started: { label: 'Not started', cls: 'text-[#9C3A5E]', icon: CircleDashed },
   not_applicable: { label: 'Not applicable', cls: 'text-ink-400', icon: MinusCircle },
+  not_selected: { label: 'Not assessed (not selected)', cls: 'text-ink-400', icon: MinusCircle },
 }
 
 const planMeta: Record<string, { label: string; cls: string }> = {
@@ -31,6 +32,7 @@ const planMeta: Record<string, { label: string; cls: string }> = {
   insufficient: { label: 'Insufficient evidence · not sent', cls: 'border-line bg-canvas text-ink-600' },
   not_applicable: { label: 'Not applicable', cls: 'border-line bg-canvas text-ink-400' },
   excluded: { label: 'Excluded by you', cls: 'border-line bg-canvas text-ink-400' },
+  not_selected: { label: 'Not selected', cls: 'border-line bg-canvas text-ink-400' },
 }
 
 const taskMeta: Record<string, { label: string; cls: string }> = {
@@ -39,7 +41,7 @@ const taskMeta: Record<string, { label: string; cls: string }> = {
   counting: { label: 'Counting tokens', cls: 'text-accent-700' },
   sending: { label: 'In progress', cls: 'text-accent-700' },
   completed: { label: 'Completed', cls: 'text-accent-700' },
-  partial: { label: 'Cut off: complete records kept', cls: 'text-[#8A5D0A]' },
+  partial: { label: 'Fell short: what was returned is kept', cls: 'text-[#8A5D0A]' },
   failed: { label: 'Failed', cls: 'text-[#9C3A5E]' },
   uncertain: { label: 'Billing uncertain', cls: 'text-[#9C3A5E]' },
   skipped: { label: 'Waiting for an earlier task', cls: 'text-[#8A5D0A]' },
@@ -50,9 +52,11 @@ const taskMeta: Record<string, { label: string; cls: string }> = {
 
 /* ------------------------------------------------------------ Plan review (before approval) */
 
-export function WorkflowPlanner({ question, questionId, sourceIds, model, disabled }: { question?: string; questionId?: string; sourceIds: string[]; model: string; disabled?: boolean }) {
+export function WorkflowPlanner({ question, questionId, sourceIds, model, disabled, focus }: { question?: string; questionId?: string; sourceIds: string[]; model: string; disabled?: boolean; focus?: string[] }) {
   const { project, runAnalysis, activeRun } = useWorkspace()
   const [chosen, setChosen] = useState<string[] | null>(null)
+  const [repair, setRepair] = useState(false)
+  const focusKey = (focus ?? []).join(',')
   const [plan, setPlan] = useState<WorkflowPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -63,14 +67,14 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
 
   useEffect(() => {
     setChosen(null)
-  }, [question, ids])
+  }, [question, ids, focusKey])
   useEffect(() => {
-    if (!question || !sourceIds.length) return setPlan(null)
+    if (!question || !sourceIds.length || (focus && !focus.length)) return setPlan(null)
     let stop = false
     setLoading(true)
     const t = window.setTimeout(async () => {
       try {
-        const p = await api.workflowPlan(project.id, { question, sourceIds, model, ...(chosen ? { modules: chosen } : {}) })
+        const p = await api.workflowPlan(project.id, { question, sourceIds, model, ...(focus ? { focus } : chosen ? { modules: chosen } : {}) })
         if (!stop) {
           setPlan(p)
           setError(null)
@@ -88,19 +92,24 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
       window.clearTimeout(t)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, question, ids, model, (chosen ?? []).join(',')])
+  }, [project.id, question, ids, model, (chosen ?? []).join(','), focusKey])
 
   if (error) return <div className="rounded-md border border-[#F3C9C9] bg-[#FCEEEE] px-3 py-2 text-xs text-signal-rose">{error}</div>
   if (!plan) return <div className="flex items-center gap-2 rounded-md border border-line px-3 py-2 text-xs text-ink-500">{loading && <Loader2 className="size-3 animate-spin" />} The analysis plan appears when a question and sources are selected.</div>
 
   const selected = chosen ?? plan.modules.filter((m) => m.paid && m.status === 'planned').map((m) => m.key)
   const toggle = (k: string) => setChosen(selected.includes(k) ? selected.filter((x) => x !== k) : [...selected, k])
-  const bad = !plan.withinCap || !plan.withinBudget || plan.requests === 0
+  const focused = !!plan.focus
+  const withRepair = repair && !!plan.repairAvailable
+  const approve = withRepair ? plan.repairMaxCostUsd ?? plan.maxCostUsd : plan.maxCostUsd
+  const bad = !plan.withinCap || !plan.withinBudget || plan.requests === 0 || approve > plan.remainingBudgetUsd
+  const shown = focused ? plan.modules.filter((m) => m.status !== 'not_selected') : plan.modules
   const run = async () => {
     if (!question) return
     setBusy(true)
     try {
-      await runAnalysis({ question, questionId, sourceIds, model, provider: 'anthropic', confirmedMaxCostUsd: plan.maxCostUsd, workflow: { modules: selected, idempotencyKey: key } })
+      await runAnalysis({ question, questionId, sourceIds, model, provider: 'anthropic', confirmedMaxCostUsd: approve,
+        workflow: focused ? { focus, repair: withRepair, idempotencyKey: key } : { modules: selected, repair: withRepair, idempotencyKey: key } })
     } catch {
       /* surfaced as a notice; the same key makes a retry of this request harmless */
     } finally {
@@ -111,18 +120,21 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
     <div className="space-y-3" data-workflow-plan>
       <div className="rounded-md border border-line bg-white">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line-soft px-3 py-2">
-          <span className="eyebrow">Analysis plan · reviewed before any request</span>
+          <span className="eyebrow">Analysis plan · free, reviewed before any request</span>
           {loading && <Loader2 className="size-3 animate-spin text-ink-400" />}
         </div>
+        {plan.focus && <ScopeBox scope={plan.focus} deliverables={plan.deliverables ?? []} />}
         <ul className="divide-y divide-line-soft">
-          {plan.modules.map((m) => {
+          {shown.map((m) => {
             const meta = planMeta[m.status] ?? planMeta.planned
             const cov = m.coverage
             return (
               <li key={m.key} className="px-3 py-2" data-plan-module={m.key} data-plan-status={m.status}>
                 <div className="flex items-start gap-2">
-                  {m.paid ? (
+                  {m.paid && !focused ? (
                     <input type="checkbox" className="mt-0.5 accent-[#14917F]" aria-label={`Include ${m.label}`} checked={m.status === 'planned'} onChange={() => toggle(m.key)} />
+                  ) : m.paid && m.status !== 'planned' ? (
+                    <MinusCircle className="mt-0.5 size-3.5 shrink-0 text-ink-400" aria-hidden />
                   ) : (
                     <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-accent-600" aria-hidden />
                   )}
@@ -130,6 +142,7 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="text-[12.5px] font-semibold text-ink-900">{m.label}</span>
                       <span className={cn('rounded border px-1.5 py-px text-[10.5px] font-medium', meta.cls)}>{m.paid ? meta.label : 'Local · free'}</span>
+                      {m.supporting && <span className="rounded border border-[#D6DAF7] bg-[#F5F6FD] px-1.5 py-px text-[10.5px] font-medium text-[#3B4BA8]" data-supporting>Supporting task</span>}
                     </div>
                     <p className="mt-0.5 text-[11.5px] leading-snug text-ink-600">{m.reasons.join(' ')}</p>
                     {cov && (
@@ -159,18 +172,28 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
             {w}
           </p>
         ))}
+        {plan.repairAvailable && (
+          <label className="flex items-start gap-2 border-t border-line-soft px-3 py-2.5 text-[11.5px] leading-snug text-ink-700" data-repair-option>
+            <input type="checkbox" className="mt-0.5 accent-[#14917F]" checked={repair} onChange={(e) => setRepair(e.target.checked)} />
+            <span>
+              <strong className="font-semibold text-ink-900">Allow one repair attempt per step (optional) · maximum {usd(plan.repairMaxCostUsd)}</strong>
+              <span className="block text-ink-500">{plan.repairNote}</span>
+            </span>
+          </label>
+        )}
       </div>
       {confirming ? (
         <div className="space-y-2.5 rounded-md border border-[#D6DAF7] bg-[#F5F6FD] p-3 text-xs leading-relaxed text-ink-700" role="dialog" aria-label="Approve the workflow">
-          <div className="text-sm font-semibold text-ink-900">Approve up to {usd(plan.maxCostUsd)} for this workflow</div>
+          <div className="text-sm font-semibold text-ink-900">Approve up to {usd(approve)} for the complete analysis</div>
           <p>
-            {plan.requests} small requests to {plan.modelLabel} at most, one at a time. The whole approval is reserved now; each request is counted exactly before it is sent and is sent only if
-            it still fits. Remaining overall budget after reserving: <strong className="tnum">{usd(plan.remainingBudgetUsd - plan.maxCostUsd)}</strong>.
+            One approval runs every planned step to the end, in the background: you can leave this page. {plan.requests} small requests to {plan.modelLabel} at most
+            {withRepair ? ', plus at most one repair request for a step that falls short' : ''}, one at a time. The whole approval is reserved now; each request is counted exactly before it is
+            sent and is sent only if it still fits. Remaining overall budget after reserving: <strong className="tnum">{usd(plan.remainingBudgetUsd - approve)}</strong>.
           </p>
           <p className="text-ink-500">{sourceIds.length} documents (selected passages only) will be sent to the Anthropic API. Confirm they are public, synthetic or authorised for an external AI provider.</p>
           <div className="flex gap-2">
             <Button variant="accent" size="sm" disabled={busy} onClick={run} data-approve-workflow>
-              {busy ? <Loader2 className="animate-spin" /> : <Play />} Approve and run · up to {usd(plan.maxCostUsd)}
+              {busy ? <Loader2 className="animate-spin" /> : <Play />} Approve and run · up to {usd(approve)}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
               Cancel
@@ -181,6 +204,31 @@ export function WorkflowPlanner({ question, questionId, sourceIds, model, disabl
         <Button variant="accent" size="md" className="w-full" disabled={disabled || bad || loading || !!activeRun} onClick={() => setConfirming(true)} data-review-workflow>
           <Play /> Review and approve the plan
         </Button>
+      )}
+    </div>
+  )
+}
+
+/** What a focused analysis covers, what it does not assess, and what it delivers. */
+export function ScopeBox({ scope, deliverables, compact }: { scope: AnalysisScope; deliverables?: string[]; compact?: boolean }) {
+  return (
+    <div className={cn('border-b border-line-soft bg-accent-50/40 px-3 py-2.5 text-[12px]', compact && 'rounded-md border')} data-scope>
+      <div>
+        <span className="font-semibold text-ink-900">Assessed: </span>
+        {scope.selected.map((f) => f.label).join(' · ')}
+      </div>
+      {scope.notSelected.length > 0 && (
+        <div className="mt-0.5 text-ink-500" data-not-assessed>
+          <span className="font-medium">Not assessed (not selected): </span>
+          {scope.notSelected.map((f) => f.label).join(' · ')}
+        </div>
+      )}
+      {deliverables && deliverables.length > 0 && (
+        <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11.5px] text-ink-600">
+          {deliverables.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
       )}
     </div>
   )
@@ -302,15 +350,22 @@ export function WorkflowPanel({ compact }: { compact?: boolean }) {
     <div data-workflow-panel data-outcome={wf.outcome}>
       <div className={cn('flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-[12.5px]', wf.outcome === 'complete' ? 'border-accent-200 bg-accent-50 text-accent-800' : 'border-[#F0DDB4] bg-[#FBF3E3] text-[#8A5D0A]')} data-outcome-banner>
         {wf.outcome === 'complete' ? <CheckCircle2 className="size-4" /> : <ShieldAlert className="size-4" />}
-        <span className="font-semibold">{wf.outcome === 'complete' ? 'Workflow completed: every relevant module ran.' : 'Incomplete analysis.'}</span>
+        <span className="font-semibold">
+          {wf.outcome === 'complete' ? (wf.scope ? 'Analysis completed for the selected focus areas.' : 'Workflow completed: every relevant module ran.') : 'Incomplete analysis.'}
+        </span>
         <span>
           {wf.outcome === 'complete'
             ? 'This is a software status, not an analyst review. Modules with insufficient evidence or limitations are marked below; nothing was filled in to look complete.'
             : `Not completed: ${wf.incompleteModules.join(', ')}. Verified results of the other modules are kept.`}
         </span>
       </div>
+      {wf.scope && (
+        <div className="mt-3">
+          <ScopeBox scope={wf.scope} compact />
+        </div>
+      )}
       <ul className={cn('mt-3 grid gap-2', compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3')}>
-        {wf.modules.map((m) => (
+        {wf.modules.filter((m) => m.status !== 'not_selected').map((m) => (
           <ModuleRow key={m.key} m={m} compact={compact} />
         ))}
       </ul>
@@ -377,7 +432,7 @@ export function WorkflowRecovery({ runId }: { runId: string }) {
   return (
     <div data-workflow-recovery={runId}>
       <ul className="grid gap-2 sm:grid-cols-2">
-        {detail.modules.map((m) => (
+        {detail.modules.filter((m) => m.status !== 'not_selected').map((m) => (
           <ModuleRow key={m.key} m={m} />
         ))}
       </ul>
@@ -678,7 +733,7 @@ function GroupChart({ g, onSelect }: { g: BenchmarkGroup; onSelect?: (s: Selecti
           </ul>
         </details>
       )}
-      <p className="mt-2 text-[10.5px] text-ink-400">Values as stated in the cited passages; MarketRadar does not compute or convert them. Ranks compare only these cells{g.direction !== 'neither' ? ` (${g.direction} is favourable)` : ''}; they are not a judgement of overall performance.</p>
+      <p className="mt-2 text-[10.5px] text-ink-400">Values as stated in the cited passages; Meridian Intelligence does not compute or convert them. Ranks compare only these cells{g.direction !== 'neither' ? ` (${g.direction} is favourable)` : ''}; they are not a judgement of overall performance.</p>
     </figure>
   )
 }

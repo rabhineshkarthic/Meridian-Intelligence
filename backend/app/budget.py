@@ -1,7 +1,7 @@
 """Local spending safeguard and cost estimation.
 
 This is an application-level safeguard, not an Anthropic billing cap: it only
-counts requests made by this MarketRadar backend, using list prices and the token
+counts requests made by this Meridian Intelligence backend, using list prices and the token
 counts Anthropic reports. Set a spend limit in the Anthropic Console as well.
 
 Rules (fail closed):
@@ -12,8 +12,8 @@ Rules (fail closed):
 - If the request may have been processed but no usage was returned (timeout,
   dropped connection, server error), the full reservation stays counted.
 - A reservation is released only when the request was certainly not processed
-  (rejected key, invalid request, rate limit, or MarketRadar stopped before sending it).
-- The overall budget covers every MarketRadar process on this machine: the local app and the invite-only friends app
+  (rejected key, invalid request, rate limit, or Meridian Intelligence stopped before sending it).
+- The overall budget covers every Meridian Intelligence process on this machine: the local app and the invite-only friends app
   each count the other's ledger (read-only) and take the same lock file before reserving.
 - Friends mode also enforces the shared friends budget and each user's analysis allowance in the same transaction.
 """
@@ -120,7 +120,7 @@ def _spend_guard():
 
 
 def peer_committed_usd() -> float:
-    """Spending recorded or reserved by the other MarketRadar process (read-only). Fails closed if unreadable."""
+    """Spending recorded or reserved by the other Meridian Intelligence process (read-only). Fails closed if unreadable."""
     p = config.settings.peer_ledger
     if p is None or not p.exists():
         return 0.0
@@ -133,7 +133,7 @@ def peer_committed_usd() -> float:
         finally:
             c.close()
     except sqlite3.Error as e:
-        raise BudgetError(503, "MarketRadar could not read the other spending ledger, so no request was sent.") from e
+        raise BudgetError(503, "Meridian Intelligence could not read the other spending ledger, so no request was sent.") from e
     return float(row[0] or 0)
 
 
@@ -178,11 +178,11 @@ def reserve(run_id: str, project_id: str | None, model: str, amount: float, long
         overall_left = s.budget_usd - own - peer_committed_usd()
         if amount > overall_left + 1e-12:
             if s.friends_mode:
-                raise BudgetError(402, "Refused: the overall spending limit for this MarketRadar installation has been reached. No request was sent.")
+                raise BudgetError(402, "Refused: the overall spending limit for this Meridian Intelligence installation has been reached. No request was sent.")
             raise BudgetError(
                 402,
                 f"Refused: this analysis could cost up to ${amount:.4f}, but only ${max(overall_left, 0):.4f} of the "
-                f"${s.budget_usd:.2f} MarketRadar budget remains. No request was sent. "
+                f"${s.budget_usd:.2f} Meridian Intelligence budget remains. No request was sent. "
                 "Select fewer sources, or raise MERIDIAN_BUDGET_USD in backend/.env if you choose to spend more.",
             )
         if s.friends_mode:
@@ -323,7 +323,7 @@ def summary() -> dict:
         "reservedUsd": round(c["reserved"], 6),
         "unverifiedUsd": round(c["unverified"], 6),
         "remainingUsd": round(remaining, 6),
-        # Spending by the other MarketRadar app on this machine (the invite-only friends app), which shares this budget.
+        # Spending by the other Meridian Intelligence app on this machine (the invite-only friends app), which shares this budget.
         "otherAppUsd": round(peer, 6),
         "maxCostPerAnalysisUsd": s.max_cost_per_analysis_usd,
         "completedLiveAnalyses": completed,
@@ -341,11 +341,11 @@ def summary() -> dict:
             for e in entries
         ],
         "basis": (
-            "Token counts are reported by Anthropic in each API response. Dollar amounts are calculated by MarketRadar "
+            "Token counts are reported by Anthropic in each API response. Dollar amounts are calculated by Meridian Intelligence "
             "from those counts at list prices; they are estimates, not invoice amounts. Check the Anthropic Console for billed usage."
         ),
         "safeguard": (
-            "Local safeguard only: MarketRadar refuses requests that could exceed the remaining budget, but it is not an "
+            "Local safeguard only: Meridian Intelligence refuses requests that could exceed the remaining budget, but it is not an "
             "Anthropic billing cap and does not see usage from other apps or keys. Set a spend limit in the Anthropic Console too."
         ),
     }

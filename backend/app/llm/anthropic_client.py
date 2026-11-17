@@ -138,7 +138,7 @@ def count_prompt_tokens(documents_xml: str, task: str, model: str, system: str |
     except anthropic.APIError as e:
         raise LLMError(
             "count_failed",
-            f"MarketRadar could not confirm the prompt size with Anthropic ({type(e).__name__}), so the paid request was not sent.",
+            f"Meridian Intelligence could not confirm the prompt size with Anthropic ({type(e).__name__}), so the paid request was not sent.",
         ) from e
 
 
