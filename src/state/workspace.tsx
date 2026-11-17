@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/components/layout/AuthGate'
 import { projects as demoProjects } from '@/data'
 import type { Contradiction, Project, ResearchQuestion, RunInfo, Source, VerificationStatus } from '@/data/types'
-import { api, ApiError, type AnalysisRequest, type ApiConfig, type NewProject, type ProjectSummary, type ReviewRecord } from '@/lib/api'
+import { api, ApiError, type AnalysisRequest, type ApiConfig, type NewProject, type ProjectSummary, type ReviewRecord, type SynthesisOptions } from '@/lib/api'
 
 export interface VerificationRecord {
   status: VerificationStatus
@@ -82,7 +82,7 @@ interface WorkspaceState {
   removeSource: (sourceId: string) => Promise<void>
   updateSource: (sourceId: string, patch: Parameters<typeof api.updateSource>[2]) => Promise<void>
   runAnalysis: (req: AnalysisRequest) => Promise<{ cached: boolean; run: RunInfo } | null>
-  runSynthesis: (body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => Promise<RunInfo>
+  runSynthesis: (body: SynthesisOptions & { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => Promise<RunInfo>
   /** Resume the failed, skipped or unfinished tasks of a workflow run under a new approval. Completed tasks are not sent again. */
   resumeWorkflow: (runId: string, body: { includeUncertain: boolean; refresh: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) => Promise<RunInfo>
   activeRun: RunInfo | null
@@ -584,7 +584,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   )
 
   const runSynthesis = useCallback(
-    async (body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => {
+    async (body: SynthesisOptions & { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) => {
       writable(projectId)
       // Grand Synthesis: one approval; the same key makes a repeated request return the run already started.
       const r = await api.startSynthesis(projectId, body)

@@ -149,6 +149,34 @@ export interface WorkflowPlan {
   runIds?: string[]
 }
 
+/** Grand Synthesis options: the overall research question and an exact number of prioritised recommendations. */
+export interface SynthesisOptions {
+  question?: string
+  recommendations?: number
+}
+
+/** Projects whose name matches (the analyst can open them), with their analyses, and existing consolidated workspaces. */
+export interface MatchingProjects {
+  name: string
+  subject: string
+  projects: { projectId: string; name: string; code: string; createdAt: string; createdBy: string; analyses: SynthesisCandidate[] }[]
+  workspaces: { projectId: string; name: string; code: string; createdAt: string }[]
+}
+
+/** Free compatibility, document and citation check before a consolidated workspace is created. */
+export interface WorkspacePreview {
+  analyses: { runId: string; label: string; projectId: string; projectCode: string; projectName: string; question: string; focus: string[]; completedAt: string | null; citations: number }[]
+  documents: { title: string; filename: string; sha256: string; from: { projectId: string; code: string; documentId: string }[] }[]
+  documentReferences: number
+  duplicateDocuments: number
+  citations: number
+  focusCovered: string[]
+  subject: string
+  blockers: string[]
+  warnings: string[]
+  ready: boolean
+}
+
 /** Grand Synthesis: the project's analyses and whether each can be combined. */
 export interface SynthesisCandidate {
   runId: string
@@ -168,6 +196,11 @@ export interface SynthesisCandidate {
   reason: string
   selectedByDefault: boolean
   note: string
+  /** The project the analysis is saved in; linked = an analysis of another project linked to this consolidated workspace. */
+  projectId?: string
+  projectCode?: string
+  projectName?: string
+  linked?: boolean
 }
 
 export interface WorkflowTask {
@@ -485,9 +518,15 @@ export const api = {
   estimate: (id: string, body: { question: string; sourceIds: string[]; model?: string }) =>
     request<CostEstimate>(`/projects/${id}/analysis/estimate`, json('POST', body)),
   usage: () => request<UsageSummary>('/usage'),
-  synthesisCandidates: (id: string) => request<{ analyses: SynthesisCandidate[]; focusAreas: { key: string; label: string }[] }>(`/projects/${id}/synthesis/candidates`),
-  synthesisPlan: (id: string, body: { runIds: string[]; model?: string }) => request<WorkflowPlan>(`/projects/${id}/synthesis/plan`, json('POST', body)),
-  startSynthesis: (id: string, body: { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) =>
+  synthesisCandidates: (id: string) =>
+    request<{ analyses: SynthesisCandidate[]; focusAreas: { key: string; label: string }[]; workspace?: boolean }>(`/projects/${id}/synthesis/candidates`),
+  synthesisPlan: (id: string, body: SynthesisOptions & { runIds: string[]; model?: string }) => request<WorkflowPlan>(`/projects/${id}/synthesis/plan`, json('POST', body)),
+  synthesisMatching: (id: string) => request<MatchingProjects>(`/projects/${id}/synthesis/matching`),
+  workspacePreview: (id: string, body: { runIds: string[]; confirmSubject: boolean }) =>
+    request<WorkspacePreview>(`/projects/${id}/synthesis/workspace/preview`, json('POST', body)),
+  createWorkspace: (id: string, body: { runIds: string[]; confirmSubject: boolean }) =>
+    request<{ projectId: string; name: string; documents: number; analyses: string[]; citations: number; warnings: string[] }>(`/projects/${id}/synthesis/workspace`, json('POST', body)),
+  startSynthesis: (id: string, body: SynthesisOptions & { runIds: string[]; model?: string; confirmedMaxCostUsd: number; idempotencyKey: string; repair: boolean }) =>
     request<{ run: RunInfo; duplicate: boolean }>(`/projects/${id}/synthesis`, json('POST', body)),
   workflowPlan: (id: string, body: { question: string; sourceIds: string[]; model?: string; modules?: string[]; focus?: string[] }) =>
     request<WorkflowPlan>(`/projects/${id}/workflow/plan`, json('POST', body)),
