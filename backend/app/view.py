@@ -11,7 +11,11 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
-from app import config, db
+from app.insight_checks import (
+    SINGLE_PASS_SPEC, completeness, evidence_scope, independence_group, independent_sources, passage_mentions_us, returned_counts, source_scope,
+    unsupported_figures,
+)
+from app import config, db, trust
 from app.pipeline import evidence_basis, run_public
 
 POSITION_SCORE = {"advantage": 4, "parity": 3, "gap": 2}
@@ -98,7 +102,8 @@ def source_public(s: dict, passage_count: int = 0) -> dict:
         "type": s["type"], "date": fmt_date(s["date"]) or "Undated", "rawDate": s["date"], "added": fmt_date(s["added_at"]),
         "reliability": s["reliability"], "region": s["region"] or "—", "pages": s["pages"], "status": s["status"],
         "warnings": db.loads(s["warnings"], []), "sizeBytes": s["size_bytes"], "charCount": s["char_count"], "passageCount": passage_count,
-        "sha256": s["sha256"], "wordCount": s.get("word_count"),
+        "sha256": s["sha256"], "wordCount": s.get("word_count"), "origin": s.get("origin") or "",
+        "independenceGroup": independence_group(s.get("publisher"), s.get("origin")),
     }
 
 
@@ -184,12 +189,14 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         summary = f"{pub['passageCount']} passages extracted from {s['filename']} ({s['char_count']:,} characters)."
         if warn:
             summary += " " + " ".join(warn)
-        sources.append({**pub, "entities": entities.get(s["id"], []), "summary": summary,
+        sources.append({**pub, "scope": source_scope(s["region"]), "entities": entities.get(s["id"], []), "summary": summary,
                         "excerpts": sorted(excerpts_by_source.get(s["id"], []), key=lambda x: int(x["id"].split("-E")[1]))})
 
     def links(ids: list[str]) -> list[dict]:
         return [{"excerptId": i, "stance": stance[evidence[i]["relation"]]} for i in ids if i in evidence]
 
+    scope_by_source = {x["id"]: x.get("scope") for x in sources}
+    group_by_source = {x["id"]: x.get("independenceGroup") for x in sources}
     contradicted_findings: set[str] = set()
     findings = []
     for f in a.get("findings", []):
@@ -199,12 +206,29 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         status = f["evidenceStatus"]
         if not supporting:
             status = "insufficient"
+        cited_texts = [passage_text.get(evidence[x["excerptId"]]["passageId"], evidence[x["excerptId"]]["quote"]) for x in ev]
         findings.append(
             {"id": f["id"], "title": f["title"], "statement": f["statement"], "category": f["category"],
              "confidence": evidence_basis(len(supporting), contradicted), "impact": f["impact"], "companies": f["companies"],
              "evidence": ev, "rationale": f["interpretation"], "initialStatus": "pending", "evidenceStatus": status,
-             "rejectedCitations": f["rejectedCitations"], "fingerprint": f["fingerprint"]}
+             "rejectedCitations": f["rejectedCitations"], "fingerprint": f["fingerprint"],
+             # Read-time checks (the saved analysis is unchanged): where the supporting evidence comes from, and figures
+             # in the statement that none of the finding's own cited passages contain.
+             "evidenceScope": evidence_scope(_supporting_scopes(ev, evidence, passage_text, scope_by_source)),
+             # Context quotations from documents that are not US-specific (shown so a US conclusion is not read into them).
+             "nonUsContext": sorted({evidence[x["excerptId"]]["sourceId"] for x in ev if x["stance"] == "context"
+                                     and scope_by_source.get(evidence[x["excerptId"]]["sourceId"]) not in ("US", None)}),
+             "declaredScope": f.get("scope") or None,
+             "unsupportedFigures": unsupported_figures(f["statement"], cited_texts),
+             # Documents versus independent organisations behind the supporting evidence (from current publisher/origin).
+             "independence": independent_sources(sorted(supporting), group_by_source),
+             # Citation matching only: the quoted words were found in the source text (not that the claim is true).
+             "citationCheck": {"total": len(ev), "exact": sum(1 for x in ev if evidence[x["excerptId"]].get("match") == "exact"),
+                               "supporting": sum(1 for x in ev if x["stance"] == "supports")}}
         )
+        if "module" in f:  # workflow runs: module, period, deterministic checks and related claims
+            findings[-1].update({"module": f["module"], "period": f.get("period", ""), "checks": f.get("checks", []),
+                                 "relatedTo": f.get("relatedTo", []), "nature": f.get("nature", ""), "definition": f.get("definition", "")})
         if contradicted:
             contradicted_findings.add(f["id"])
 
@@ -242,14 +266,16 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
                                    "claimA": {"text": strip_claim_label(x["claimA"]["text"]), "excerptId": x["claimA"]["evidence"]},
                                    "claimB": {"text": strip_claim_label(x["claimB"]["text"]), "excerptId": x["claimB"]["evidence"]},
                                    "severity": x["severity"], "assessment": x["assessment"], "scopeCheck": x["scopeCheck"],
-                                   "comparability": x.get("comparability", "comparable"),
+                                   "comparability": x.get("comparability", "comparable"), "category": x.get("category"),
                                    "resolution": rv["status"] if rv else "Unresolved", "review": rv})
 
     comp_out = []
     for c in competitors:
         ev = [i for i in c["evidence"] if i in evidence]
         if ev:
-            comp_out.append({"id": c["id"], "name": c["name"], "hq": c["hq"], "segment": c["segment"], "summary": c["summary"], "evidence": ev})
+            comp_out.append({"id": c["id"], "name": c["name"], "hq": c["hq"], "segment": c["segment"], "summary": c["summary"], "evidence": ev,
+                             **({"role": c["role"], "roleLabel": ROLE_LABELS.get(c["role"], c["role"]), "roleBasis": c.get("roleBasis", "")} if "role" in c else {}),
+                             **({"profile": [x for x in c["profile"] if any(i in evidence for i in x.get("evidence", []))]} if c.get("profile") else {})})
     live_comp = {c["id"] for c in comp_out}
     matrix: dict[str, dict[str, dict]] = {}
     for cell in a.get("cells", []):
@@ -309,16 +335,40 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         "findings": findings,
         "trends": trends,
         "connections": connections,
-        "contradictions": contradictions,
+        # Genuine conflicts only; revisions and differences of definition, period or geography are listed separately.
+        "contradictions": [x for x in contradictions if (x.get("category") or "contradiction") == "contradiction"],
+        "sourceDifferences": [x for x in contradictions if (x.get("category") or "contradiction") != "contradiction"],
         "implications": implications,
         "openQuestions": a.get("openQuestions", []),
         "competitors": comp_out,
         "themes": themes,
         "matrix": matrix,
         "takeaway": a.get("takeaway", ""),
-        "landscapeInsights": a.get("landscapeInsights", []) if comp_out else [],
+        # Kept even without competitor records: they are part of the saved response (shown as AI-generated insights).
+        "landscapeInsights": a.get("landscapeInsights", []),
+        "recommendationDetails": [
+            {**r, "findingIds": [x for x in r.get("findingIds", []) if x in valid_f], "checks": trust.recommendation_checks(r)}
+            for r in a.get("recommendationDetails", [])
+        ],
         "executiveSummary": a.get("executiveSummary", ""),
         "recommendations": a.get("recommendations", []),
+        # Workflow runs only (absent for earlier runs): like-for-like benchmark, module checklist and evidence gaps.
+        "benchmark": trust.enrich_benchmark(conn, project_id, a.get("benchmark"), evidence),
+        "insightDetails": a.get("insightDetails", []),
+        "evidenceGaps": a.get("evidenceGaps", []),
+        "aiLimitations": a.get("aiLimitations", ""),
+        "priorityFindings": a.get("priorityFindings", []),
+        "workflow": _workflow_view(a.get("workflow")),
+        # Notes MarketRadar recorded on a workflow run (for example a local re-check under corrected rules), newest first,
+        # each marked current or resolved (written before later work on the run).
+        "systemNotes": trust.classify_notes(conn, run, (db.loads(run.get("raw_output"), {}) or {}).get("notes", []))
+        if run and run.get("raw_format") == "workflow-v1" else [],
+        # Corrections shown beside the statements they correct: analyst-recorded, plus MarketRadar's consistency checks.
+        "corrections": (trust.stored_corrections(conn, run["id"]) + trust.limitation_corrections(a.get("aiLimitations", ""), (a.get("workflow") or {}).get("modules", [])))
+        if run else [],
+        # Documents uploaded, indexed, selected, sent to the AI and cited by verified evidence.
+        "documentCoverage": trust.document_coverage(conn, project_id, run, src_rows, counts, evidence) if run else None,
+        "reviewPace": trust.review_pace(conn, run["id"]) if run else None,
         "analysis": {
             "state": "complete" if run else ("none" if not latest else latest["status"]),
             "run": run_pub,
@@ -327,6 +377,12 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
             "question": run["question"] if run else "",
             "stale": stale,
             "syntheticSources": [s["id"] for s in sources if s.get("synthetic")],
+            "completeness": _completeness(run, a, validation, {
+                "findings": len(findings), "contradictions": len(contradictions), "connections": len(connections), "trends": len(trends),
+                "competitors": len(comp_out), "cells": sum(len(v) for v in matrix.values()), "implications": len(implications),
+                "openQuestions": len(a.get("openQuestions", [])), "recommendations": len(a.get("recommendations", [])),
+                "landscapeInsights": len(a.get("landscapeInsights", [])),
+            }) if run else None,
             "validation": {
                 # occurrences = every citation the model made that matched; uniquePassages = distinct source passages cited.
                 "citations": {**validation["citations"], "uniquePassages": len({e["passageId"] for e in evidence.values()}),
@@ -338,6 +394,63 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
             } if run else None,
         },
     }
+
+
+ROLE_LABELS = {"Automaker": "Direct competitor", "Competitor": "Direct competitor", "Supplier": "Supplier", "Customer": "Customer",
+               "Partner": "Partner", "Other": "Other company", "Not stated": "Role not stated"}
+
+
+def _workflow_view(wf: dict | None) -> dict | None:
+    """Module labels as currently worded (saved runs keep their original wording in the database)."""
+    if not wf:
+        return wf
+    return {**wf, "modules": [{**m, "statusLabel": trust.MODULE_STATUS_LABELS.get(m["status"], m.get("statusLabel", ""))} for m in wf.get("modules", [])]}
+
+
+def _supporting_scopes(ev: list[dict], evidence: dict, passage_text: dict, scope_by_source: dict) -> list:
+    """Scope of each supporting document; a non-US document's passage that is about the US counts as US evidence from a global report."""
+    by_doc: dict[str, str | None] = {}
+    for x in ev:
+        if x["stance"] != "supports":
+            continue
+        e = evidence[x["excerptId"]]
+        sc = scope_by_source.get(e["sourceId"])
+        if sc not in ("US", None) and passage_mentions_us(passage_text.get(e["passageId"], e["quote"])):
+            sc = "US in global"
+        prev = by_doc.get(e["sourceId"])
+        by_doc[e["sourceId"]] = sc if prev is None or prev == sc else ("US in global" if "US in global" in (prev, sc) else sc)
+    return list(by_doc.values())
+
+
+def _completeness(run: dict, analysis: dict, validation: dict, shown: dict[str, int]) -> dict:
+    """Requested versus returned versus verified, per analytical category, from the saved response (read only)."""
+    raw = db.loads(run.get("raw_output"), None)
+    fmt = run.get("raw_format")
+    if fmt == "workflow-v1":
+        return _workflow_completeness(analysis)
+    if fmt == "staged-v1":
+        from app.staged import STAGED_SPEC, stage_status
+
+        out = completeness(STAGED_SPEC, returned_counts(raw, fmt), shown, validation.get("dropped", []),
+                           stages=stage_status(raw), evidence_notes=(raw or {}).get("evidenceNotes"))
+        if not analysis.get("takeaway"):
+            out["missing"].append("Executive takeaway and summary")
+            out["summary"] = f"Missing or incomplete: {', '.join(out['missing'])}."
+        return out
+    return completeness(SINGLE_PASS_SPEC, returned_counts(raw, fmt), shown, validation.get("dropped", []))
+
+
+def _workflow_completeness(analysis: dict) -> dict:
+    """The module checklist of a workflow run, in the completeness shape the screens use."""
+    wf = analysis.get("workflow") or {"modules": [], "outcome": "incomplete", "incompleteModules": []}
+    rows = [{"key": m["key"], "label": m["label"], "requested": {"min": 0, "max": None, "required": m["status"] != "not_applicable"},
+             "returned": None, "kept": sum(m.get("counts", {}).values()), "counts": m.get("counts", {}), "status": m["status"],
+             "note": " ".join(m.get("notes", [])[:3]), "resumable": m.get("resumable", False)} for m in wf["modules"]]
+    missing = [m["label"] for m in wf["modules"] if m["status"] in ("failed", "not_started")]
+    limited = [m["label"] for m in wf["modules"] if m["status"] in ("limited", "insufficient")]
+    summary = ("Every relevant module completed." if not missing and not limited else
+               "Incomplete: " + ", ".join(missing) + "." if missing else "All modules ran; some have limitations or insufficient evidence: " + ", ".join(limited) + ".")
+    return {"categories": rows, "stages": [], "missing": missing, "summary": summary, "workflow": True, "outcome": wf["outcome"]}
 
 
 def slug_code(name: str, n: int) -> str:

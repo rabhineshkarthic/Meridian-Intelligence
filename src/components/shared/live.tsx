@@ -8,6 +8,7 @@ import { useAuth } from '@/components/layout/AuthGate'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { Button, Panel } from '@/components/ui/primitives'
+import { WorkflowPlanner } from '@/components/visual/workflow'
 
 /* ------------------------------------------------------------ Notices */
 
@@ -323,7 +324,11 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
   const question = project.researchQuestions.find((q) => q.id === questionId)
   const sortedSel = useMemo(() => [...selected].sort(), [selected])
   const live = provider === 'anthropic'
-  const { estimate: est, error: estError, loading: estLoading, refresh } = useEstimate(project.id, question?.question, sortedSel, model, live && !!cfg && !cfg.demoMode)
+  // Modular workflow: the plan, with its modules, coverage and maximum cost, replaces the single estimate. The original
+  // single-pass analysis stays available as a fallback.
+  const [singlePass, setSinglePass] = useState(false)
+  const workflowMode = live && cfg?.analysisMode === 'workflow' && !singlePass
+  const { estimate: est, error: estError, loading: estLoading, refresh } = useEstimate(project.id, question?.question, sortedSel, model, live && !!cfg && !cfg.demoMode && !workflowMode)
   // Any change to the inputs withdraws a pending confirmation.
   useEffect(() => {
     setConfirming(false)
@@ -446,53 +451,69 @@ export function AnalysisPanel({ selection }: { selection?: ReturnType<typeof use
         </select>
       </label>
 
-      <CostBox provider={provider} est={est} error={estError} loading={estLoading} reuse={reuse} />
-
-      <label className="flex items-center gap-2 text-xs text-ink-600">
-        <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} className="accent-[#14917F]" />
-        Force a fresh run even if an identical analysis is already saved{live && ' (this is charged again)'}
-      </label>
-      {activeRun ? (
-        <RunProgress />
-      ) : confirming && est ? (
-        <div className="space-y-2.5 rounded-md border border-[#D6DAF7] bg-[#F5F6FD] p-3 text-xs leading-relaxed text-ink-700" role="dialog" aria-label="Confirm API cost">
-          <div className="text-sm font-semibold text-ink-900">Confirm a paid request to {est.modelLabel}</div>
-          <p>
-            Maximum possible cost for the whole analysis <strong className="tnum">{usd4(est.maxCostUsd)}</strong> (conservative; cap {usd4(est.perAnalysisCapUsd)}).{' '}
-            {est.teamRemainingUsd != null && est.overallRemainingUsd != null ? (
-              <>
-                After reserving it: team budget <strong className="tnum">{usd4(est.teamRemainingUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)} left, overall safeguard{' '}
-                <strong className="tnum">{usd4(est.overallRemainingUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.overallBudgetUsd?.toFixed(2)} left.
-              </>
-            ) : (
-              <>
-                Remaining MarketRadar budget after reserving it: <strong className="tnum">{usd4(est.remainingBudgetUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)}.
-              </>
-            )}{' '}
-            The actual cost is recorded from the token counts Anthropic reports.
-          </p>
-          <p className="text-ink-500">
-            {selected.length} documents will be sent to the Anthropic API. Confirm they are public, synthetic or authorised for an external AI provider.
-          </p>
-          {est.longContext && (
-            <label className="flex items-start gap-2 rounded border border-[#F0DDB4] bg-[#FBF3E3] p-2 text-[#8A5D0A]">
-              <input type="checkbox" checked={longOk} onChange={(e) => setLongOk(e.target.checked)} className="mt-0.5 accent-[#B7791F]" />
-              <span>I accept long-context pricing: above {est.longContextThreshold?.toLocaleString()} prompt tokens the whole request is billed at five times the standard rate.</span>
-            </label>
-          )}
-          <div className="flex gap-2">
-            <Button variant="accent" size="sm" disabled={busy || (est.longContext && !longOk)} onClick={() => start(est)}>
-              {busy ? <Loader2 className="animate-spin" /> : <Play />} Confirm and run · up to {usd4(est.maxCostUsd)}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+      {live && cfg?.analysisMode === 'workflow' && !activeRun && (
+        <label className="flex items-center gap-2 text-xs text-ink-600" data-single-pass-fallback>
+          <input type="checkbox" checked={singlePass} onChange={(e) => setSinglePass(e.target.checked)} className="accent-[#14917F]" />
+          Use the original single-pass analysis instead (fallback; one request, no modules)
+        </label>
+      )}
+      {workflowMode ? (
+        activeRun ? (
+          <RunProgress />
+        ) : (
+          <WorkflowPlanner question={question?.question} questionId={question?.id} sourceIds={sortedSel} model={model} disabled={!question || selected.length === 0 || busy || !cfg?.aiConfigured} />
+        )
       ) : (
-        <Button variant="accent" size="md" className="w-full" disabled={blocked} onClick={onRun}>
-          {busy ? <Loader2 className="animate-spin" /> : <Play />} {reuse ? 'Show saved analysis (no charge)' : live ? 'Review cost and run analysis' : 'Run mock analysis'}
-        </Button>
+        <>
+        <CostBox provider={provider} est={est} error={estError} loading={estLoading} reuse={reuse} />
+
+        <label className="flex items-center gap-2 text-xs text-ink-600">
+          <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} className="accent-[#14917F]" />
+          Force a fresh run even if an identical analysis is already saved{live && ' (this is charged again)'}
+        </label>
+        {activeRun ? (
+          <RunProgress />
+        ) : confirming && est ? (
+          <div className="space-y-2.5 rounded-md border border-[#D6DAF7] bg-[#F5F6FD] p-3 text-xs leading-relaxed text-ink-700" role="dialog" aria-label="Confirm API cost">
+            <div className="text-sm font-semibold text-ink-900">Confirm a paid request to {est.modelLabel}</div>
+            <p>
+              Maximum possible cost for the whole analysis <strong className="tnum">{usd4(est.maxCostUsd)}</strong> (conservative; cap {usd4(est.perAnalysisCapUsd)}).{' '}
+              {est.teamRemainingUsd != null && est.overallRemainingUsd != null ? (
+                <>
+                  After reserving it: team budget <strong className="tnum">{usd4(est.teamRemainingUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)} left, overall safeguard{' '}
+                  <strong className="tnum">{usd4(est.overallRemainingUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.overallBudgetUsd?.toFixed(2)} left.
+                </>
+              ) : (
+                <>
+                  Remaining MarketRadar budget after reserving it: <strong className="tnum">{usd4(est.remainingBudgetUsd - est.maxCostUsd)}</strong> of ${cfg?.budget.budgetUsd.toFixed(2)}.
+                </>
+              )}{' '}
+              The actual cost is recorded from the token counts Anthropic reports.
+            </p>
+            <p className="text-ink-500">
+              {selected.length} documents will be sent to the Anthropic API. Confirm they are public, synthetic or authorised for an external AI provider.
+            </p>
+            {est.longContext && (
+              <label className="flex items-start gap-2 rounded border border-[#F0DDB4] bg-[#FBF3E3] p-2 text-[#8A5D0A]">
+                <input type="checkbox" checked={longOk} onChange={(e) => setLongOk(e.target.checked)} className="mt-0.5 accent-[#B7791F]" />
+                <span>I accept long-context pricing: above {est.longContextThreshold?.toLocaleString()} prompt tokens the whole request is billed at five times the standard rate.</span>
+              </label>
+            )}
+            <div className="flex gap-2">
+              <Button variant="accent" size="sm" disabled={busy || (est.longContext && !longOk)} onClick={() => start(est)}>
+                {busy ? <Loader2 className="animate-spin" /> : <Play />} Confirm and run · up to {usd4(est.maxCostUsd)}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button variant="accent" size="md" className="w-full" disabled={blocked} onClick={onRun}>
+            {busy ? <Loader2 className="animate-spin" /> : <Play />} {reuse ? 'Show saved analysis (no charge)' : live ? 'Review cost and run analysis' : 'Run mock analysis'}
+          </Button>
+        )}
+        </>
       )}
       <p className="text-2xs leading-relaxed text-ink-400">
         Documents are sent to the Anthropic API from the backend. Use only public or synthetic documents unless you have authorisation to share them with an external AI provider.
@@ -542,6 +563,22 @@ function CostBox({
               <div className="font-semibold text-ink-900">{usd4(Math.max(0, est.remainingBudgetUsd))}</div>
             </div>
           </div>
+          {est.stages && est.stages.length > 0 && (
+            <div className="rounded-md border border-line bg-white px-3 py-2" data-estimate-stages>
+              <div className="mb-1 text-2xs font-semibold uppercase tracking-wide text-ink-500">Staged analysis · {est.stages.length} requests</div>
+              <ol className="space-y-0.5">
+                {est.stages.map((s, i) => (
+                  <li key={s.key} className="tnum flex items-baseline gap-2 text-[11.5px] text-ink-700">
+                    <span className="text-ink-400">{i + 1}.</span>
+                    <span className="min-w-0 flex-1 truncate">{s.label}</span>
+                    <span className="text-ink-500">~{(s.promptTokens / 1000).toFixed(0)}K tok</span>
+                    <span className="font-semibold text-ink-900">≤ {usd4(s.maxCostUsd)}</span>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-1 text-[11px] text-ink-500">Each stage is counted and sent only if the cost so far plus its exact maximum stays within the amount you confirm. No stage is retried.</p>
+            </div>
+          )}
           {est.coverage && <CoverageSummary c={est.coverage} />}
           <dl className="tnum grid grid-cols-2 gap-x-3 gap-y-1 text-2xs text-ink-600">
             <dt>Input tokens (est.)</dt>

@@ -198,7 +198,7 @@ export default function ResearchWorkspace() {
                       <span className="w-8 font-mono text-2xs text-ink-400">{q.id}</span>
                       <span className="flex-1 text-sm font-medium text-ink-900">{q.question}</span>
                       <span className="hidden text-xs text-ink-500 md:block">
-                        {linked.length ? `${verifiedCount}/${linked.length} findings verified` : 'No findings yet'}
+                        {linked.length ? `${verifiedCount}/${linked.length} findings analyst-approved` : 'No findings yet'}
                       </span>
                       <span className="hidden w-[64px] text-right text-xs text-ink-500 md:block">{q.owner}</span>
                       <Badge tone={statusTone[q.status]} className="w-[84px] justify-center">

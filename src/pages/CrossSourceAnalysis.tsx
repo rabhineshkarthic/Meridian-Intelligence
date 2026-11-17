@@ -13,6 +13,7 @@ import { CoverageStatement, PassageRef, StageHeader, agreementLabel, agreementOf
 import { AgreementBar, Card, InsightCard, Kpi, KpiStrip, More, ReviewBar, ReviewChip, ThemeDistribution } from '@/components/visual/blocks'
 import { EvidenceNetwork } from '@/components/visual/EvidenceNetwork'
 import { CompanyMatrix, ContradictionOverview, SourceContributionChart } from '@/components/visual/compare'
+import { CompletenessPanel, LandscapeInsights, Recommendations } from '@/components/visual/quality'
 import { analysedIds, byPriority, evidenceGaps, findingsByTheme, priorityFindings, reviewTally } from '@/lib/visual'
 
 const VIEWS: AnalysisView[] = ['overview', 'map', 'compare', 'gaps']
@@ -196,6 +197,17 @@ function Overview({ open, go }: { open: (s: Selection) => void; go: (v: Analysis
         </Kpi>
       </KpiStrip>
 
+      {project.mode === 'live' && (
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          <Card title="Recommendations" note="From the saved analysis; AI-generated until an analyst verifies the findings they rest on">
+            <Recommendations onSelect={open} compact testId="overview" />
+          </Card>
+          <Card title="Analytical completeness" note="What the analysis was asked for, what the model returned and what survived verification" actions={<button type="button" onClick={() => go('gaps')} className="text-xs font-medium text-accent-700 hover:underline">Details</button>}>
+            <CompletenessPanel completeness={project.analysis?.completeness} compact />
+          </Card>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
         <aside className="min-w-0 space-y-5 lg:sticky lg:top-4 lg:h-fit">
           <Card title="Findings per theme" note="Count of saved findings">
@@ -297,6 +309,8 @@ function EvidenceMap({ open }: { open: (s: Selection) => void }) {
 
 /* ------------------------------------------------------------------ Compare Sources */
 
+const DIFF_LABEL: Record<string, string> = { revision: 'revised figure', definition: 'different definitions', period: 'different periods', geography: 'different geographies' }
+
 function CompareSources({ open }: { open: (s: Selection) => void }) {
   const { project, verification } = useWorkspace()
   const findings = project.findings.filter((f) => verification(f.id).status !== 'rejected')
@@ -312,7 +326,30 @@ function CompareSources({ open }: { open: (s: Selection) => void }) {
       <Card title="Contradiction overview" note="Recorded conflicts only, grouped by the documents involved, with their original quotations.">
         <ContradictionOverview findings={findings} onSelect={open} />
       </Card>
+      {(project.sourceDifferences?.length ?? 0) > 0 && (
+        <Card title="Revisions and definition differences" note="Figures that differ because a later report revised them or because they count different things, periods or places. They are not contradictions; check which definition a statement uses.">
+          <ul className="space-y-3" data-source-differences>
+            {project.sourceDifferences!.map((c) => (
+              <li key={c.id} className="text-[12.5px] leading-snug text-ink-800">
+                <div className="font-semibold text-ink-900">
+                  {c.title} <span className="text-[11px] font-normal text-ink-500">· {DIFF_LABEL[c.category ?? 'definition']}</span>
+                </div>
+                <div className="mt-0.5 grid gap-2 sm:grid-cols-2">
+                  <button type="button" className="text-left hover:text-accent-700" onClick={() => open({ kind: 'source', id: c.claimA.excerptId.split('-')[0] })}>A ({c.claimA.excerptId.split('-')[0]}): {c.claimA.text}</button>
+                  <button type="button" className="text-left hover:text-accent-700" onClick={() => open({ kind: 'source', id: c.claimB.excerptId.split('-')[0] })}>B ({c.claimB.excerptId.split('-')[0]}): {c.claimB.text}</button>
+                </div>
+                {c.assessment && <div className="mt-0.5 text-[11.5px] text-ink-500">AI assessment: {c.assessment}</div>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card title="Company comparison" note={live ? 'Quotation-backed assessments per company and dimension. Select a cell for its evidence.' : 'Analyst-coded positions from the fictional sources. Select a cell for its evidence.'}>
+        {live && project.landscapeInsights.length > 0 && (
+          <div className="mb-4 border-b border-line-soft pb-3">
+            <LandscapeInsights testId="compare" />
+          </div>
+        )}
         <CompanyMatrix onSelect={open} />
       </Card>
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
@@ -453,6 +490,11 @@ function EvidenceGaps({ open, initial }: { open: (s: Selection) => void; initial
 
   return (
     <>
+      {project.mode === 'live' && (
+        <Card title="Analytical completeness" note="Requested versus returned versus verified, per category. Missing categories are reported, never filled in.">
+          <CompletenessPanel completeness={project.analysis?.completeness} />
+        </Card>
+      )}
       <Card title="Evidence basis of findings" note="Every finding, by how many distinct documents support it with a verified quotation. Select a part to list its findings.">
         <AgreementBar findings={findings} active={['corroborated', 'single', 'contested', 'unsupported'].includes(pick) ? (pick as Agreement) : null} onPick={(a) => a && setPick(a)} />
       </Card>

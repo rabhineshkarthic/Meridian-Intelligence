@@ -113,7 +113,12 @@ def prepare_documents(conn, project_id: str, question: str, source_ids: list[str
 
 
 def public_selection(selection: dict | None) -> dict | None:
-    return {k: v for k, v in selection.items() if k not in ("passageIds",)} if selection else None
+    if not selection:
+        return None
+    out = {k: v for k, v in selection.items() if k not in ("passageIds",)}
+    if isinstance(out.get("stages"), dict):
+        out["stages"] = {k: {x: y for x, y in v.items() if x != "passageIds"} for k, v in out["stages"].items()}
+    return out
 
 
 def build_estimate(conn, project_id: str, question: str, source_ids: list[str], model: str, docs: list[PromptDocument],
@@ -203,11 +208,16 @@ def build_estimate(conn, project_id: str, question: str, source_ids: list[str], 
     }
 
 
-def estimate_run(project_id: str, question: str, source_ids: list[str], model: str, exact: bool = False) -> dict:
+def estimate_run(project_id: str, question: str, source_ids: list[str], model: str, exact: bool = False, analysis_mode: str | None = None) -> dict:
     s = config.settings
     question, source_ids = _clean_inputs(question, source_ids)
     if model not in s.allowed_models:
         raise PipelineError(422, f"Model '{model}' is not enabled. Choose one of: {', '.join(s.allowed_models)}.")
+    if _mode(analysis_mode) == "staged":
+        with db.connect() as conn:
+            if not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                raise PipelineError(404, "Project not found.")
+            return _staged_estimate(conn, project_id, question, source_ids, model)[0]
     with db.connect() as conn:
         if not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
             raise PipelineError(404, "Project not found.")
@@ -229,9 +239,16 @@ def estimate_run(project_id: str, question: str, source_ids: list[str], model: s
 def start_run(
     project_id: str, question: str, question_id: str | None, source_ids: list[str], model: str, provider: str, force: bool,
     confirmed_max_cost_usd: float | None = None, allow_long_context: bool = False, user_id: str | None = None,
+    analysis_mode: str | None = None,
 ) -> dict:
     s = config.settings
     question, source_ids = _clean_inputs(question, source_ids)
+    if provider != "mock" and _mode(analysis_mode) == "staged":
+        if model not in s.allowed_models:
+            raise PipelineError(422, f"Model '{model}' is not enabled. Choose one of: {', '.join(s.allowed_models)}.")
+        if not s.ai_configured:
+            raise PipelineError(503, "No Anthropic API key is configured. Add ANTHROPIC_API_KEY to backend/.env and restart the backend.")
+        return _start_staged(project_id, question, question_id, source_ids, model, force, confirmed_max_cost_usd, user_id)
     if provider == "mock":
         if not s.allow_mock:
             raise PipelineError(403, "Mock analysis is disabled. Set MERIDIAN_ALLOW_MOCK=true for offline testing.")
@@ -441,6 +458,10 @@ def _fail(run_id: str, t0: float, kind: str, message: str, usage: Usage, model: 
 
 
 def recover_interrupted_runs() -> None:
+    if not (config.settings.friends_mode or config.settings.demo_mode):
+        from app.workflow import orchestrator
+
+        orchestrator.recover()
     with db.connect() as conn:
         for r in conn.execute("SELECT id FROM runs WHERE status IN ('queued','running') AND provider='anthropic'").fetchall():
             budget.mark_unverified(r["id"], "interrupted: backend restarted during analysis; counted at the reserved maximum", conn)
@@ -448,6 +469,174 @@ def recover_interrupted_runs() -> None:
             "UPDATE runs SET status='failed', stage='Failed: ' || COALESCE(stage, 'Queued'), error='Interrupted: the backend restarted during analysis.', error_kind='interrupted' "
             "WHERE status IN ('queued','running')"
         )
+
+
+# ── Staged analysis (three focused requests, one approval) ───────────────────
+
+
+def _mode(requested: str | None) -> str:
+    """The analysis mode: the request's, else the configured default. The team app is always single-pass."""
+    if config.settings.friends_mode or config.settings.demo_mode:
+        return "single"
+    return requested if requested in ("single", "staged") else config.settings.analysis_mode
+
+
+def _staged_inputs(conn, project_id: str, question: str, source_ids: list[str]):
+    from app import staged
+
+    all_docs = staged.with_scope(conn, project_id, load_documents(conn, project_id, source_ids))
+    p = db.row(conn.execute("SELECT scope FROM projects WHERE id=?", (project_id,)).fetchone()) or {}
+    geography = [x for x in db.loads(p.get("scope"), []) if not any(ch.isdigit() for ch in x)]
+    selections = staged.select_stages(all_docs, question, geography)
+    return all_docs, selections, staged.union_selection(all_docs, selections)
+
+
+def _staged_estimate(conn, project_id: str, question: str, source_ids: list[str], model: str) -> tuple[dict, list, dict, dict]:
+    from app import staged
+
+    s = config.settings
+    all_docs, selections, union = _staged_inputs(conn, project_id, question, source_ids)
+    est = staged.estimate(model, question, selections)
+    m = config.MODEL_CATALOG[model]
+    with db.connect() as c2:
+        try:
+            left = budget.remaining_usd(c2)
+        except budget.BudgetError:
+            left = 0.0
+        try:
+            pools = budget.remaining_pools(c2)
+        except budget.BudgetError:
+            pools = {"overallRemainingUsd": None, "teamRemainingUsd": None}
+    fp = input_fingerprint(conn, project_id, "anthropic", model, question, source_ids, f"staged:{staged.STAGED_PROMPT_VERSION}:{union['selectionHash']}")
+    cached = conn.execute("SELECT id FROM runs WHERE project_id=? AND input_fingerprint=? AND status='completed' LIMIT 1", (project_id, fp)).fetchone()
+    warnings = []
+    if est["maxCostUsd"] > s.max_cost_per_analysis_usd:
+        warnings.append(f"The maximum cost exceeds the per-analysis cap of ${s.max_cost_per_analysis_usd:.2f}.")
+    if est["maxCostUsd"] > left:
+        warnings.append(f"The maximum cost exceeds the remaining budget of ${max(left, 0):.4f}.")
+    if est["longContext"]:
+        warnings.append("A stage is estimated above the long-context price threshold; staged analysis does not send such a stage.")
+    first = est["stages"][0]
+    out = {
+        "model": model, "modelLabel": m.label, "method": "conservative-local", "analysisMode": "staged",
+        "methodNote": (
+            f"Three requests (one per stage), each estimated locally at {budget.CHARS_PER_TOKEN:g} characters per token, which overestimates typical "
+            "English text; stages 2 and 3 include a fixed allowance for the stage-1 findings they receive. Before each request MarketRadar asks "
+            "Anthropic's free token-counting endpoint for its exact size and sends it only if the cost so far plus that stage's exact maximum stays "
+            "within the amount you approved. No stage is retried automatically."
+        ),
+        "promptTokens": est["promptTokens"], "maxOutputTokens": est["maxOutputTokens"], "longContext": est["longContext"],
+        "inputRate": first["inputRate"], "outputRate": first["outputRate"], "attempts": 1 + s.max_retries,
+        "inputCostUsd": round(sum(x["promptTokens"] * x["inputRate"] / 1_000_000 for x in est["stages"]), 6),
+        "maxCostUsd": est["maxCostUsd"], "longContextThreshold": m.long_context_threshold, "maxInputTokens": s.max_input_tokens,
+        "exceedsInputLimit": False, "perAnalysisCapUsd": s.max_cost_per_analysis_usd,
+        "withinPerAnalysisCap": est["maxCostUsd"] <= s.max_cost_per_analysis_usd, "remainingBudgetUsd": round(left, 6),
+        "withinBudget": est["maxCostUsd"] <= left, "cached": bool(cached), "duplicatePassages": 0, "perSource": [],
+        "warnings": warnings, "reduction": [], "promptCache": s.prompt_cache, "retries": s.max_retries, "mode": "focused",
+        "coverage": public_selection(union), "teamRemainingUsd": pools["teamRemainingUsd"], "overallRemainingUsd": pools["overallRemainingUsd"],
+        "rates": {"inputPerMTok": first["inputRate"], "outputPerMTok": first["outputRate"], "longContextThreshold": m.long_context_threshold},
+        "stages": est["stages"],
+    }
+    return out, all_docs, selections, {"union": union, "fingerprint": fp, "cached": cached["id"] if cached else None}
+
+
+def _start_staged(project_id: str, question: str, question_id: str | None, source_ids: list[str], model: str, force: bool,
+                  confirmed: float | None, user_id: str | None) -> dict:
+    from app import staged
+
+    with db.connect() as conn:
+        if not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise PipelineError(404, "Project not found.")
+        est, _all_docs, selections, meta = _staged_estimate(conn, project_id, question, source_ids, model)
+        if meta["cached"] and not force:
+            return {"run": get_run(conn, meta["cached"]), "cached": True}
+        if confirmed is None:
+            raise PipelineError(428, f"Confirm the estimated maximum cost of ${est['maxCostUsd']:.4f} before running this analysis. No request was sent.")
+        if confirmed > est["perAnalysisCapUsd"] + 1e-12:
+            raise PipelineError(422, f"The approved amount ${confirmed:.4f} is above the per-analysis cap of ${est['perAnalysisCapUsd']:.2f}.")
+        if est["longContext"]:
+            raise PipelineError(422, "A stage would exceed the long-context price threshold. Select fewer documents. No request was sent.")
+        with _running_lock:
+            busy = conn.execute("SELECT id FROM runs WHERE project_id=? AND status IN ('queued','running')", (project_id,)).fetchone()
+            if busy or project_id in _running:
+                raise PipelineError(409, "An analysis is already running for this project.")
+            _running.add(project_id)
+        seq = (conn.execute("SELECT COALESCE(MAX(seq),0) FROM runs WHERE project_id=?", (project_id,)).fetchone()[0]) + 1
+        run_id = f"run_{uuid.uuid4().hex[:12]}"
+    try:
+        budget.reserve(run_id, project_id, model, float(confirmed), False, user_id=user_id)
+    except budget.BudgetError as e:
+        with _running_lock:
+            _running.discard(project_id)
+        raise PipelineError(e.status, e.message) from e
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO runs (id, project_id, seq, status, stage, provider, model, effort, prompt_version, question, question_id,
+               source_ids, input_fingerprint, started_at, max_cost_usd, estimated_input_tokens, long_context, selection)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, project_id, seq, "queued", "Queued", "anthropic", model, config.settings.effort, staged.STAGED_PROMPT_VERSION, question,
+             question_id, db.dumps(source_ids), meta["fingerprint"], db.now_iso(), float(confirmed), est["promptTokens"], 0, db.dumps(meta["union"])),
+        )
+    stage_docs = {k: docs for k, (docs, _) in selections.items()}
+    threading.Thread(target=execute_staged, args=(run_id, stage_docs), daemon=True).start()
+    with db.connect() as conn:
+        return {"run": get_run(conn, run_id), "cached": False}
+
+
+def execute_staged(run_id: str, stage_docs: dict) -> None:
+    from app import staged
+
+    with db.connect() as conn:
+        run = db.row(conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
+    assert run is not None
+    project_id, model = run["project_id"], run["model"]
+    t0 = time.monotonic()
+    usages: list = []
+    try:
+        output, usages, skipped, raw, union_docs, recs = staged.run(run, stage_docs, validate)
+        with db.connect() as conn:
+            conn.execute("UPDATE runs SET raw_output=?, raw_format=?, schema_hash=NULL, output_mode=? WHERE id=?",
+                         (db.dumps(raw), staged.RAW_FORMAT, config.settings.output_mode, run_id))
+        _stage(run_id, "Verifying citations")
+        analysis, evidence, report = validate(output, union_docs)
+        key_to_id = {f.key: f"F{i}" for i, f in enumerate(output.findings, start=1)}
+        details, dropped_recs = staged.link_recommendations(recs, key_to_id)
+        analysis["recommendationDetails"] = details
+        analysis["recommendations"] = [f"{d['title']}. {d['text']}".strip() for d in details]
+        report["dropped"] = skipped + report["dropped"] + dropped_recs
+        cost = budget.record_stages(run_id, model, usages, note="staged analysis: " + ", ".join(
+            f"{v.get('label')} {v.get('status')}" for v in raw["stages"].values()))
+        tot = [sum(u[k] for u in usages) for k in range(4)]
+        with db.connect() as conn:
+            for e in evidence:
+                conn.execute(
+                    """INSERT INTO evidence (id, run_id, project_id, source_id, passage_id, location, quote, claim, relation, owner_kind, owner_id, match)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (e["id"], run_id, project_id, e["sourceId"], e["passageId"], e["location"], e["quote"], e["claim"], e["relation"],
+                     e["ownerKind"], e["ownerId"], e["match"]),
+                )
+            conn.execute(
+                """UPDATE runs SET status='completed', stage='Completed', completed_at=?, duration_ms=?, input_tokens=?, output_tokens=?,
+                   cache_read_tokens=?, cache_write_tokens=?, cost_usd=?, counted_input_tokens=?, analysis=?, validation=? WHERE id=?""",
+                (db.now_iso(), int((time.monotonic() - t0) * 1000), tot[0], tot[1], tot[2], tot[3], cost,
+                 sum(v.get("promptTokens") or 0 for v in raw["stages"].values()), db.dumps(analysis), db.dumps(report), run_id),
+            )
+            carry_over_reviews(conn, project_id, run_id, analysis)
+            conn.execute("UPDATE projects SET updated_at=?, status='In review' WHERE id=?", (db.now_iso(), project_id))
+    except LLMError as e:  # stage 1 failed: nothing usable was produced
+        usages = getattr(e, "stage_usages", usages)
+        tot = Usage(*[sum(u[k] for u in usages) for k in range(4)]) if usages else (e.usage or Usage())
+        _fail(run_id, t0, e.kind, f"Stage 1 (evidence-backed findings): {e.message}", tot, model)
+        if usages:
+            budget.record_stages(run_id, model, usages, note=f"failed in stage 1 ({e.kind})")
+        else:
+            _settle_failure(run_id, model, e.kind, e.usage or Usage())
+    except Exception as e:  # noqa: BLE001
+        _fail(run_id, t0, "internal", f"Analysis failed: {type(e).__name__}: {str(e)[:300]}", Usage(), model)
+        budget.mark_unverified(run_id, "internal error during staged analysis; counted at the approved maximum")
+    finally:
+        with _running_lock:
+            _running.discard(project_id)
 
 
 # ── Citation verification ─────────────────────────────────────────────────────
@@ -517,7 +706,9 @@ def evidence_basis(sources_supporting: int, contradicted: bool) -> str:
     return "Low"
 
 
-def validate(out: AnalysisOutput, docs: list[PromptDocument]) -> tuple[dict, list[dict], dict]:
+def validate(out: AnalysisOutput, docs: list[PromptDocument], keep_keys: bool = False, keep_scope_differences: bool = False) -> tuple[dict, list[dict], dict]:
+    """keep_keys: use each finding's key (F7) as its ID instead of numbering by position (the workflow assigns IDs when a
+    task completes, so a resumed task never renumbers findings an analyst may already have reviewed)."""
     out = normalise_choices(out)
     v = _Verifier(docs)
     report: dict[str, Any] = {"dropped": [], "insufficientFindings": []}
@@ -525,7 +716,7 @@ def validate(out: AnalysisOutput, docs: list[PromptDocument]) -> tuple[dict, lis
     findings: list[dict] = []
     key_to_id: dict[str, str] = {}
     for i, f in enumerate(out.findings, start=1):
-        fid = f"F{i}"
+        fid = f.key if keep_keys else f"F{i}"
         key_to_id[f.key] = fid
         before = len(v.rejected)
         ev = [e for c in f.citations if (e := v.check(c, "finding", fid, f.title))]
@@ -538,7 +729,7 @@ def validate(out: AnalysisOutput, docs: list[PromptDocument]) -> tuple[dict, lis
         findings.append(
             {
                 "id": fid, "title": f.title, "statement": f.statement, "category": f.category, "impact": f.impact,
-                "companies": f.companies, "interpretation": f.interpretation, "evidence": [e["id"] for e in ev],
+                "companies": f.companies, "interpretation": f.interpretation, "scope": f.scope, "evidence": [e["id"] for e in ev],
                 "evidenceStatus": status, "rejectedCitations": rejected, "supportingSources": len(supporting),
                 "confidence": evidence_basis(len(supporting), contradicted),
                 "fingerprint": finding_fingerprint(f.statement, f.interpretation, ev),
@@ -575,9 +766,12 @@ def validate(out: AnalysisOutput, docs: list[PromptDocument]) -> tuple[dict, lis
     contradictions: list[dict] = []
     for x in out.contradictions:
         xid = f"X{len(contradictions) + 1}"
+        comparability = x.comparability
         if x.comparability == "different_scope":  # only an established scope difference excludes a contradiction
-            report["dropped"].append({"kind": "contradiction", "title": x.title, "reason": f"explained by scope: {x.scope_check}"})
-            continue
+            if not keep_scope_differences:
+                report["dropped"].append({"kind": "contradiction", "title": x.title, "reason": f"explained by scope: {x.scope_check}"})
+                continue
+            comparability = "not_comparable"  # workflow: shown as a difference of definition, period or place, not a contradiction
         a = v.check(x.claim_a.citation, "contradiction", xid, x.claim_a.summary)
         b = v.check(x.claim_b.citation, "contradiction", xid, x.claim_b.summary)
         if not a or not b:
@@ -588,7 +782,7 @@ def validate(out: AnalysisOutput, docs: list[PromptDocument]) -> tuple[dict, lis
             continue
         contradictions.append(
             {"id": xid, "title": x.title, "claimA": {"text": x.claim_a.summary, "evidence": a["id"]},
-             "claimB": {"text": x.claim_b.summary, "evidence": b["id"]}, "scopeCheck": x.scope_check, "comparability": x.comparability,
+             "claimB": {"text": x.claim_b.summary, "evidence": b["id"]}, "scopeCheck": x.scope_check, "comparability": comparability,
              "severity": x.severity,
              "assessment": x.assessment}
         )
@@ -777,6 +971,9 @@ def run_public(r: dict) -> dict:
         "error": r["error"], "errorKind": r["error_kind"],
         "rawSaved": bool(r.get("raw_output")), "promptVersion": r["prompt_version"], "schemaHash": r.get("schema_hash"),
         "revalidatedFrom": r.get("revalidated_from_label"),
+        "analysisMode": "workflow" if r.get("raw_format") == "workflow-v1" else ("staged" if r.get("raw_format") == "staged-v1" else "single"),
+        # Workflow runs: complete = every relevant module completed or reported insufficient evidence; incomplete = resumable.
+        "outcome": r.get("outcome"),
         "citations": (validation or {}).get("citations"),
         "coverage": public_selection(db.loads(r.get("selection"), None)),
     }
@@ -793,10 +990,18 @@ def run_billing(conn, run_id: str) -> dict | None:
     """This run's own spending-ledger entry, so a screen never infers a charge from anything else.
     reserved = approved maximum held while running; recorded = calculated from Anthropic-reported tokens;
     unverified = no usage returned, counted at the reserved maximum; released = not billed, returned to the budget."""
-    e = conn.execute(
-        "SELECT status, reserved_usd, amount_usd, input_tokens, output_tokens, note FROM spend_ledger WHERE run_id=? ORDER BY created_at DESC LIMIT 1", (run_id,)
-    ).fetchone()
-    if not e:
+    rows = conn.execute(
+        "SELECT status, reserved_usd, amount_usd, input_tokens, output_tokens, note FROM spend_ledger WHERE run_id=? ORDER BY created_at DESC", (run_id,)
+    ).fetchall()
+    if not rows:
         return None
-    return {"status": e["status"], "reservedUsd": e["reserved_usd"], "amountUsd": e["amount_usd"], "inputTokens": e["input_tokens"],
-            "outputTokens": e["output_tokens"], "note": e["note"]}
+    e = rows[0]
+    if len(rows) == 1:
+        return {"status": e["status"], "reservedUsd": e["reserved_usd"], "amountUsd": e["amount_usd"], "inputTokens": e["input_tokens"],
+                "outputTokens": e["output_tokens"], "note": e["note"]}
+    # A workflow run with several approvals (the first run and each resume): one entry per approval, summed here.
+    st = {r["status"] for r in rows}
+    return {"status": "reserved" if "reserved" in st else ("unverified" if "unverified" in st else "recorded"),
+            "reservedUsd": round(sum(r["reserved_usd"] for r in rows), 6), "amountUsd": round(sum(r["amount_usd"] for r in rows), 6),
+            "inputTokens": sum(r["input_tokens"] for r in rows), "outputTokens": sum(r["output_tokens"] for r in rows),
+            "note": f"{len(rows)} approvals: " + " | ".join(r["note"] for r in reversed(rows)), "approvals": len(rows)}

@@ -39,9 +39,9 @@ export function positionOf(cell: MatrixCell): Position {
 }
 
 export const positionStyle: Record<Position, { dot: string; cell: string; text: string; label: string }> = {
-  Advantage: { dot: 'bg-accent-500', cell: 'bg-accent-50 ring-accent-200', text: 'text-accent-700', label: 'Relative advantage' },
-  Parity: { dot: 'bg-navy-400', cell: 'bg-[#F3F5F8] ring-line-strong', text: 'text-ink-700', label: 'In line with peers' },
-  Gap: { dot: 'bg-signal-amber', cell: 'bg-[#FBF3E3] ring-[#F0DDB4]', text: 'text-[#8A5D0A]', label: 'Relative gap' },
+  Advantage: { dot: 'bg-accent-500', cell: 'bg-accent-50 ring-accent-200', text: 'text-accent-700', label: 'Higher than the peers shown' },
+  Parity: { dot: 'bg-navy-400', cell: 'bg-[#F3F5F8] ring-line-strong', text: 'text-ink-700', label: 'Similar to the peers shown' },
+  Gap: { dot: 'bg-signal-amber', cell: 'bg-[#FBF3E3] ring-[#F0DDB4]', text: 'text-[#8A5D0A]', label: 'Lower than the peers shown' },
 }
 
 export function toTime(d: string): number {

@@ -10,6 +10,7 @@ import { CategoryTag } from '@/components/shared/intel'
 import { agreementOf, coverageFacts } from '@/components/shared/research'
 import { analysedIds, docOf, priorityFindings } from '@/lib/visual'
 import { AgreementBar, HATCH, ReviewBar, ReviewChip, SupportPips } from './blocks'
+import { CompletenessPanel, FigureFlag, LandscapeInsights, Recommendations, ScopeBadge } from './quality'
 
 const levelRank = { High: 0, Medium: 1, Low: 2 } as const
 
@@ -43,7 +44,7 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
             ['Date of analysis', briefDate],
             ['Documents analysed', `${analysed.length}${isLive ? ` of ${project.sources.length}` : ''}`],
             ['Findings in this brief', String(included.length)],
-            ['Analyst review', `${verifiedN} of ${project.findings.length} verified`],
+            ['Analyst review', `${verifiedN} of ${project.findings.length} approved${project.reviewPace?.rapid ? ' (rapid, no notes)' : ''}`],
           ].map(([k, v]) => (
             <div key={k}>
               <dt className="text-navy-400">{k}</dt>
@@ -71,8 +72,10 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
                   </div>
                   <h3 className="mt-2 font-serif text-[16px] font-semibold leading-snug text-ink-900">{f.title}</h3>
                   <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-ink-600">{f.statement}</p>
+                  <FigureFlag finding={f} />
                   <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
                     <SupportPips finding={f} analysed={analysed.length} />
+                    <ScopeBadge scope={f.evidenceScope} nonUsContext={f.nonUsContext} />
                     <span className="ml-auto">
                       <ReviewChip status={status(f.id)} />
                     </span>
@@ -86,9 +89,22 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
           )}
         </section>
 
+        {isLive && (project.recommendations.length > 0 || (project.recommendationDetails?.length ?? 0) > 0 || project.landscapeInsights.length > 0) && (
+          <section aria-label="Recommendations" data-brief-recommendations>
+            <SheetHeading n="02" title="Strategic recommendations" meta="AI-generated · not analyst-verified" />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <Recommendations />
+              <div className="rounded-md border border-line p-3.5">
+                <div className="mb-2 text-[12.5px] font-semibold text-ink-900">Competitive landscape</div>
+                {project.landscapeInsights.length ? <LandscapeInsights testId="brief" /> : <p className="text-[12px] text-ink-500">The analysis returned no competitive landscape insights.</p>}
+              </div>
+            </div>
+          </section>
+        )}
+
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
           <section aria-label="Strategic implications">
-            <SheetHeading n="02" title="Strategic implications" meta="AI interpretations of the findings" />
+            <SheetHeading n="03" title="Strategic implications" meta="AI interpretations of the findings" />
             {project.implications.length === 0 ? (
               <p className="text-sm text-ink-500">The analysis recorded no strategic implications.</p>
             ) : (
@@ -121,7 +137,7 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
           </section>
 
           <section aria-label="Key risks and evidence gaps">
-            <SheetHeading n="03" title="Key risks and evidence gaps" />
+            <SheetHeading n="04" title="Key risks and evidence gaps" />
             <ul className="space-y-2" data-brief-risks>
               <Risk icon={GitCompareArrows} tone={project.contradictions.length ? 'alert' : undefined} n={project.contradictions.length} label={`recorded contradiction${project.contradictions.length === 1 ? '' : 's'}`}>
                 {project.contradictions.length ? project.contradictions.map((c) => c.title).join(' · ') : `None recorded among the ${analysed.length} documents analysed.`}
@@ -149,7 +165,7 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
         </div>
 
         <section aria-label="Evidence at a glance">
-          <SheetHeading n="04" title="Evidence at a glance" />
+          <SheetHeading n="05" title="Evidence at a glance" />
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <Panel title="Source coverage" note="One square per project document">
               <DocSquares analysed={analysed} cited={cited} />
@@ -165,6 +181,12 @@ export function VisualBrief({ included, statusNote, briefDate, onOpenFinding, on
               <ReviewBar findings={project.findings} />
             </Panel>
           </div>
+          {isLive && project.analysis?.completeness && (
+            <div className="mt-4 rounded-md border border-line p-3.5" data-brief-completeness>
+              <div className="mb-1 text-[12.5px] font-semibold text-ink-900">Analytical completeness</div>
+              <CompletenessPanel completeness={project.analysis.completeness} compact />
+            </div>
+          )}
         </section>
 
         <footer className="flex flex-wrap items-center gap-3 border-t border-line pt-4 text-[11.5px] text-ink-500">

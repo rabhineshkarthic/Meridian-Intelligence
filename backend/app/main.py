@@ -18,12 +18,22 @@ from app import auth, budget, config, db
 from app.llm import anthropic_client
 from app.llm.anthropic_client import LLMError
 from app.pipeline import recover_interrupted_runs
-from app.routes import analysis, projects, sources
+from app.routes import analysis, projects, sources, workflow
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from app import ops
+
     config.settings.data_dir.mkdir(parents=True, exist_ok=True)
+    ops.setup_logging()
+    checked = ops.validate_config()
+    for w in checked["warnings"]:
+        ops.log().warning("config: %s", w)
+    if checked["errors"]:
+        for e in checked["errors"]:
+            ops.log().error("config: %s", e)
+        raise RuntimeError("Configuration errors: " + " ".join(checked["errors"]))
     recover_interrupted_runs()
     yield
 
@@ -70,6 +80,10 @@ FRIENDS_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = tuple(
         ({"POST"}, r"/api/(projects|auth/logout)"),
         ({"POST"}, _P + r"/(analysis|analysis/estimate|questions|sources|timings|evaluation)"),
         ({"POST"}, r"/api/runs/[^/]+/revalidate"),
+        # Modular workflow (refused by the workflow itself unless MERIDIAN_TEAM_WORKFLOW is on) and analyst corrections.
+        ({"POST"}, _P + r"/(workflow|workflow/plan|corrections|corrections/[^/]+/resolve)"),
+        ({"GET", "HEAD"}, r"/api/runs/[^/]+/workflow"),
+        ({"POST"}, r"/api/runs/[^/]+/workflow/(resume-plan|resume)"),
         ({"PATCH"}, _P + r"(/questions/[^/]+|/sources/[^/]+)?"),
         ({"PUT"}, _P + r"/(reviews|contradiction-reviews)/[^/]+"),
         ({"DELETE"}, _P + r"(/questions/[^/]+|/sources/[^/]+|/reviews|/evaluation/[^/]+)?"),
@@ -151,6 +165,7 @@ app.add_middleware(
 app.include_router(projects.router)
 app.include_router(sources.router)
 app.include_router(analysis.router)
+app.include_router(workflow.router)
 
 
 @app.get("/api/health")
@@ -183,6 +198,8 @@ def public_config() -> dict:
                    "maxProjectWords": s.max_project_words,
                    "accept": [".pdf", ".docx", ".txt", ".md"]},
         "promptVersion": config.PROMPT_VERSION,
+        # single = one request; staged = three; workflow = planned modular tasks with checkpoints and resume (never in the team app).
+        "analysisMode": s.analysis_mode,
     }
 
 
@@ -322,7 +339,7 @@ def auth_redeem(body: RedeemIn, request: Request) -> JSONResponse:
         raise HTTPException(404, "Not found")
     if s.email_otp:  # a code alone never signs in: it starts an email sign-in
         try:
-            pending = auth.start_sign_in(body.code, client_ip(request))
+            pending = auth.start_sign_in(body.code, client_ip(request), request.cookies.get(auth.PENDING_COOKIE))
         except auth.AuthError as e:
             return _auth_error(e)
         return _with_pending(JSONResponse({"mode": "friends", "authenticated": False, "user": None, "signIn": "email",
@@ -352,7 +369,7 @@ def sign_in_link(code: str, request: Request) -> RedirectResponse:
     headers = {"cache-control": "no-store", "referrer-policy": "no-referrer"}
     if config.settings.email_otp:  # the link starts an email sign-in; it never creates a session by itself
         try:
-            pending = auth.start_sign_in(code, client_ip(request))
+            pending = auth.start_sign_in(code, client_ip(request), request.cookies.get(auth.PENDING_COOKIE))
         except auth.AuthError as e:
             return RedirectResponse("/?signin=" + ("busy" if e.status == 429 else "invalid"), 303, headers)
         return _with_pending(RedirectResponse("/", 303, headers), pending)

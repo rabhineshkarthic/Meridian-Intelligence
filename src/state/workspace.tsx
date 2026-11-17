@@ -75,6 +75,8 @@ interface WorkspaceState {
   removeSource: (sourceId: string) => Promise<void>
   updateSource: (sourceId: string, patch: Parameters<typeof api.updateSource>[2]) => Promise<void>
   runAnalysis: (req: AnalysisRequest) => Promise<{ cached: boolean; run: RunInfo } | null>
+  /** Resume the failed, skipped or unfinished tasks of a workflow run under a new approval. Completed tasks are not sent again. */
+  resumeWorkflow: (runId: string, body: { includeUncertain: boolean; refresh: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) => Promise<RunInfo>
   activeRun: RunInfo | null
   /** An analysis request sent but not yet answered by the server (documents being prepared), or its refusal. */
   launch: Launch | null
@@ -250,7 +252,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           // The progress screen shows the outcome itself; elsewhere a notice says what happened.
           if (window.location.pathname === `/run/${r.id}`) return
           setNotice(
-            r.status === 'completed'
+            r.status === 'completed' && r.outcome === 'incomplete'
+              ? { tone: 'info', text: `${r.label} finished but is incomplete (${r.stage.replace(/^Incomplete: /, '')}). Verified results are saved; open the Command Center to resume the unfinished tasks.` }
+              : r.status === 'completed'
               ? {
                   tone: 'success',
                   text: `${r.label} completed with ${r.modelLabel}${r.isMock ? ' (mock, no AI model called)' : ` · ${(r.usage.inputTokens + r.usage.cacheReadTokens + r.usage.cacheWriteTokens).toLocaleString()} input / ${r.usage.outputTokens.toLocaleString()} output tokens · ≈ $${r.usage.costUsd.toFixed(4)} (estimate from reported tokens)`}. Findings are unreviewed until an analyst verifies them.`,
@@ -512,8 +516,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         navigate('/run')
       }
       let res: { run: RunInfo; cached: boolean }
+      const send = async () => {
+        if (!req.workflow) return api.startAnalysis(projectId, req)
+        // Modular workflow: a duplicate (same approval key) returns the run already started, never a second paid run.
+        const r = await api.startWorkflow(projectId, {
+          question: req.question, questionId: req.questionId ?? undefined, sourceIds: req.sourceIds, model: req.model, modules: req.workflow.modules,
+          confirmedMaxCostUsd: req.confirmedMaxCostUsd ?? 0, idempotencyKey: req.workflow.idempotencyKey,
+        })
+        return { run: r.run, cached: false }
+      }
       try {
-        res = await (watch ? api.startAnalysis(projectId, req) : guard(() => api.startAnalysis(projectId, req)))
+        res = await (watch ? send() : guard(send))
       } catch (e) {
         if (watch) {
           setLaunch((l) => l && { ...l, error: { message: message(e), status: e instanceof ApiError ? e.status : null } })
@@ -535,6 +548,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       return res
     },
     [projectId, writable, guard, loadLive, navigate],
+  )
+
+  const resumeWorkflow = useCallback(
+    async (runId: string, body: { includeUncertain: boolean; refresh: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) => {
+      // A resume acts on the run itself (any project); the backend checks that it is resumable and within the cap.
+      const r = await api.resumeWorkflow(runId, body)
+      setActiveRun(r.run)
+      navigate(`/run/${r.run.id}`)
+      return r.run
+    },
+    [navigate],
   )
 
   const value: WorkspaceState = {
@@ -561,6 +585,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     removeSource,
     updateSource,
     runAnalysis,
+    resumeWorkflow,
     activeRun,
     launch,
     refresh,

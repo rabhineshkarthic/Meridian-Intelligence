@@ -109,7 +109,7 @@ def to_analysis(w: WireOutput) -> tuple[AnalysisOutput, list[dict]]:
         t = _tags(r.tags)
         findings.append(FindingOut(
             key=r.key.strip() or f"F{i}", title=r.title, statement=r.text, category=t.get("category", "Market"),
-            impact=t.get("impact", "Medium"), companies=[c for c in r.links if c.strip()], interpretation=r.detail,
+            impact=t.get("impact", "Medium"), companies=[c for c in r.links if c.strip()], interpretation=r.detail, scope=t.get("scope", ""),
             # A finding citation without an explicit relation counts as context, never as support.
             citations=[parse_citation(c, "context") for c in r.cites]))
 

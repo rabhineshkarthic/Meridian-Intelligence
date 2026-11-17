@@ -259,8 +259,10 @@ def _code_hash(pending_token: str, code: str) -> str:
     return _hash(f"otp:{pending_token}:{code}")
 
 
-def start_sign_in(code: str, ip: str | None) -> str:
-    """Checks a personal invite code and starts a pending email sign-in. Returns the browser's pending token."""
+def start_sign_in(code: str, ip: str | None, current: str | None = None) -> str:
+    """Checks a personal invite code and starts a pending email sign-in. Returns the browser's pending token.
+    `current`: the pending token this browser already holds. If it belongs to a still-usable sign-in for the same invite, it
+    is kept, so re-opening the link (for example after switching to the email app) does not void a code already emailed."""
     ipk = ip_key(ip)
     code = (code or "").strip().strip("\"'.,;:()<>").strip()
     if code[:4].lower() == "mrd_":
@@ -279,6 +281,9 @@ def start_sign_in(code: str, ip: str | None) -> str:
             _event(conn, "badlink", now, None, ipk)
             conn.commit()
             raise AuthError(401, "This invite code is not valid. Ask the person who invited you for a new one.")
+        existing = _challenge(conn, current, now)
+        if existing and existing["invite_id"] == inv["id"]:
+            return current  # type: ignore[return-value]
         pending = secrets.token_urlsafe(32)
         conn.execute(
             "INSERT INTO login_challenges (id, user_id, invite_id, pending_hash, created_at, expires_at) VALUES (?,?,?,?,?,?)",
@@ -380,7 +385,7 @@ def verify_code(pending: str | None, code: str, ip: str | None) -> tuple[str, di
             conn.execute("UPDATE login_challenges SET attempts=? WHERE id=?", (attempts, c["id"]))
             conn.commit()
             left = CODE_ATTEMPTS - attempts
-            raise AuthError(401, f"That code is not correct. {left} {'try' if left == 1 else 'tries'} left.")
+            raise AuthError(401, f"That code is not correct. Use the code from the most recent email. {left} {'try' if left == 1 else 'tries'} left.")
         conn.execute("UPDATE login_challenges SET consumed_at=?, code_hash=NULL WHERE id=?", (_iso(now), c["id"]))
         token = secrets.token_urlsafe(32)
         conn.execute(

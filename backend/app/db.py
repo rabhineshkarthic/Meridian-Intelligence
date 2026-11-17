@@ -165,6 +165,68 @@ CREATE TABLE IF NOT EXISTS spend_ledger (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+-- Modular workflow analysis: one row per bounded AI task (or free local step) of a run, saved independently so a failed
+-- task never loses the others and a resume re-sends only what did not complete.
+CREATE TABLE IF NOT EXISTS run_tasks (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  module TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  params TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  auth_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  estimated_max_usd REAL NOT NULL DEFAULT 0,
+  prompt_tokens INTEGER,
+  max_output_tokens INTEGER NOT NULL DEFAULT 0,
+  max_cost_usd REAL,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  counted_at_max INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  input_hash TEXT,
+  output TEXT,
+  checks TEXT,
+  error_kind TEXT,
+  error TEXT,
+  history TEXT NOT NULL DEFAULT '[]',
+  completed_order INTEGER,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, key)
+);
+-- Each spending approval for a workflow run (the first run and every resume), linked to its own ledger entry.
+CREATE TABLE IF NOT EXISTS workflow_auth (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  ledger_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  approved_usd REAL NOT NULL,
+  idempotency_key TEXT UNIQUE,
+  status TEXT NOT NULL,
+  settled_usd REAL,
+  created_at TEXT NOT NULL
+);
+-- Corrections recorded against a saved analysis: the AI output is never edited; a correction is shown beside the
+-- statement it corrects (in the dashboard, the brief and the PDF) until it is resolved.
+CREATE TABLE IF NOT EXISTS corrections (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'analyst',
+  target TEXT NOT NULL,
+  target_id TEXT,
+  statement TEXT NOT NULL DEFAULT '',
+  correction TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  resolution TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS corrections_run ON corrections(run_id);
 CREATE TABLE IF NOT EXISTS evaluations (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -184,6 +246,10 @@ CREATE TABLE IF NOT EXISTS evaluations (
 
 # Columns added after the first release; applied to existing databases on first connect.
 MIGRATIONS = [
+    # Workflow runs: complete (every relevant module completed or reported insufficient evidence) or incomplete (resumable).
+    "ALTER TABLE runs ADD COLUMN outcome TEXT",
+    # Underlying organisation or dataset of a source, when it differs from the publisher (independence of evidence).
+    "ALTER TABLE sources ADD COLUMN origin TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE runs ADD COLUMN max_cost_usd REAL",
     "ALTER TABLE runs ADD COLUMN estimated_input_tokens INTEGER",
     "ALTER TABLE runs ADD COLUMN counted_input_tokens INTEGER",

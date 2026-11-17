@@ -133,6 +133,11 @@ class Settings:
     max_project_words: int = 1_000_000
     # Local app without MERIDIAN_LOCAL_LIVE_AI=true: an offline development sandbox (mock provider only, no API key).
     sandbox: bool = False
+    # single = one request (the original analysis); staged = three focused requests under one approval (app/staged.py).
+    analysis_mode: str = "single"
+    # Team app only: the modular workflow is offered to signed-in members (off unless MERIDIAN_TEAM_WORKFLOW=true; the
+    # original single-pass analysis stays available as a fallback either way).
+    team_workflow: bool = False
     analyses_per_user: int = 0
     max_projects_per_user: int = 0
     max_storage_mb_per_user: int = 0
@@ -242,6 +247,11 @@ def load_settings() -> Settings:
         team_admins=tuple(e.strip().lower() for e in os.environ.get("MERIDIAN_TEAM_ADMINS", "").split(",") if e.strip()),
         max_project_words=max(1000, _int("MERIDIAN_MAX_PROJECT_WORDS", 1_000_000)),
         sandbox=sandbox,
+        # The invite-only team app always uses the original single-pass analysis.
+        # The demo is always single-pass. The team app is single-pass unless the modular workflow is explicitly enabled for it.
+        analysis_mode="single" if demo or (friends and not _bool("MERIDIAN_TEAM_WORKFLOW", False)) else "workflow" if friends else
+        (m if (m := os.environ.get("MERIDIAN_ANALYSIS_MODE", "").strip().lower()) in ("staged", "workflow") else "single"),
+        team_workflow=friends and _bool("MERIDIAN_TEAM_WORKFLOW", False),
         analyses_per_user=max(0, _int("MERIDIAN_FRIENDS_ANALYSES_PER_USER", 5)),
         max_projects_per_user=max(1, _int("MERIDIAN_FRIENDS_MAX_PROJECTS", 10)),
         # Team workspace: one shared storage quota for all members' documents; otherwise per member.

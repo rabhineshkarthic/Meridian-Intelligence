@@ -80,8 +80,9 @@ export function EvidenceNetwork({
     const ty = new Map(order.map((t) => [`t:${t}`, avg(fs.filter((f) => f.category === t).map((f) => fy.get(`f:${f.id}`)!))]))
     const linked = (d: NetNode) => net.edges.filter((e) => e.from === d.id).map((e) => fy.get(e.to)!)
     let docs = net.docs.map((d) => ({ d, ys: linked(d) }))
-    const hiddenDocs = docs.length > MAX_DOCS ? docs.filter((x) => x.ys.length === 0).map((x) => x.d.ref) : []
-    if (hiddenDocs.length) docs = docs.filter((x) => x.ys.length > 0)
+    // Large collections hide documents with no link to the findings shown; a document set aside in a scenario always stays visible.
+    const hiddenDocs = docs.length > MAX_DOCS ? docs.filter((x) => x.ys.length === 0 && !excluded?.has(x.d.ref)).map((x) => x.d.ref) : []
+    if (hiddenDocs.length) docs = docs.filter((x) => !hiddenDocs.includes(x.d.ref))
     const fH = fs.length * FR + 2 * PAD + 16
     const H = Math.max(fH, docs.length * DR + 2 * PAD + 16, order.length * (TH + 10) + 2 * PAD + 16, 160)
     // Linked documents in the order of their findings' average height, unlinked ones last, spread evenly down the column.
@@ -90,7 +91,7 @@ export function EvidenceNetwork({
     const ys = sorted.map((_, i) => PAD + 16 + (i + 0.5) * step)
     const dy = new Map(sorted.map((x, i) => [x.d.id, ys[i]]))
     return { fs, order, fy, ty, dy, docs: sorted.map((x) => x.d), H, hiddenDocs }
-  }, [visible.map((f) => f.id).join(','), net.edges.length, project]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible.map((f) => f.id).join(','), net.edges.length, project, excluded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const docW = clamp(W * 0.25, 150, 230)
   const themeW = clamp(W * 0.17, 112, 160)

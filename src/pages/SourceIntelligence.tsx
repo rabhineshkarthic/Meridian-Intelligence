@@ -464,7 +464,7 @@ export function LiveSourceDetail({ source, onClose }: { source: Source; onClose:
   const [detail, setDetail] = useState<SourceDetail | null>(null)
   const [tab, setTab] = useState<'evidence' | 'text'>(source.excerpts.length ? 'evidence' : 'text')
   const [editing, setEditing] = useState(false)
-  const [form, setForm] = useState({ title: source.title, publisher: source.publisher === 'Uploaded document' ? '' : source.publisher, type: source.type, date: source.rawDate ?? '', reliability: source.reliability, region: source.region === '—' ? '' : source.region })
+  const [form, setForm] = useState({ title: source.title, publisher: source.publisher === 'Uploaded document' ? '' : source.publisher, type: source.type, date: source.rawDate ?? '', reliability: source.reliability, region: source.region === '—' ? '' : source.region, origin: source.origin ?? '' })
 
   useEffect(() => {
     api.getSource(project.id, source.id).then(setDetail).catch(() => setDetail(null))
@@ -529,6 +529,11 @@ export function LiveSourceDetail({ source, onClose }: { source: Source; onClose:
               Region
               <input className={field} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} />
             </label>
+            <label className="col-span-2 text-2xs text-ink-500">
+              Underlying source (organisation or dataset, if different from the publisher)
+              <input className={field} value={form.origin} placeholder="e.g. the research group or dataset this report is based on" onChange={(e) => setForm({ ...form, origin: e.target.value })} />
+              <span className="mt-0.5 block text-[10.5px] text-ink-400">Documents with the same underlying source count as one independent source when findings are corroborated.</span>
+            </label>
             <div className="col-span-2 flex gap-2 pt-1">
               <Button size="xs" variant="accent" disabled={!form.title.trim()} onClick={save}>
                 Save
@@ -549,6 +554,7 @@ export function LiveSourceDetail({ source, onClose }: { source: Source; onClose:
               ['Characters', (source.charCount ?? 0).toLocaleString()],
               ['Reliability', source.reliability],
               ['Region', source.region],
+              ['Independent source', source.independenceGroup ?? '—'],
               ['Added', source.added],
             ].map(([k, v]) => (
               <div key={k} className="bg-white px-2.5 py-2">

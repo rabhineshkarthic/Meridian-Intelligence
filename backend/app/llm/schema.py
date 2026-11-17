@@ -68,6 +68,8 @@ class FindingOut(BaseModel):
     companies: list[str] = Field(description="Companies or organisations the finding is about, as named in the documents.")
     interpretation: str = Field(description="Why this matters for the research question, 1–3 sentences. AI interpretation; labelled as such in the Brief.")
     citations: list[Citation]
+    # Staged analysis only: the geography the model states for the finding's evidence (US, Global, Company-wide, Other country).
+    scope: str = ""
 
 
 class TrendOut(BaseModel):

@@ -97,8 +97,12 @@ def _usage(msg) -> Usage:
     )
 
 
-def request_params(documents_xml: str, task: str, model: str) -> dict:
+def request_params(documents_xml: str, task: str, model: str, system: str | None = None, schema: dict | None = None) -> dict:
+    """Request body for one analysis. Staged analysis passes its own system prompt and output schema; the single-pass
+    analysis uses SYSTEM_PROMPT and OUTPUT_SCHEMA."""
     s = config.settings
+    system = system or SYSTEM_PROMPT
+    schema = schema or OUTPUT_SCHEMA
     docs_block: dict = {"type": "text", "text": documents_xml}
     if s.prompt_cache:
         # Stable prefix (system + documents) is cached; the question varies after it.
@@ -106,25 +110,25 @@ def request_params(documents_xml: str, task: str, model: str) -> dict:
     output_config: dict = {"effort": s.effort}
     if s.output_mode == "schema":
         # Structured outputs: the API constrains the response to OUTPUT_SCHEMA.
-        output_config["format"] = {"type": "json_schema", "schema": OUTPUT_SCHEMA}
+        output_config["format"] = {"type": "json_schema", "schema": schema}
     else:
         # Prompt-only JSON (fallback if the API will not compile the schema): no grammar is compiled; the
         # response is parsed and validated against the same schema here, and rejected if it does not match.
-        task = f"{task}\n\nReply with only a JSON object (no code fence, no other text) that matches this JSON schema:\n{json.dumps(OUTPUT_SCHEMA)}"
+        task = f"{task}\n\nReply with only a JSON object (no code fence, no other text) that matches this JSON schema:\n{json.dumps(schema)}"
     return dict(
         model=model,
-        system=SYSTEM_PROMPT,
+        system=system,
         thinking={"type": "adaptive"},
         output_config=output_config,
         messages=[{"role": "user", "content": [docs_block, {"type": "text", "text": task}]}],
     )
 
 
-def count_prompt_tokens(documents_xml: str, task: str, model: str) -> int:
+def count_prompt_tokens(documents_xml: str, task: str, model: str, system: str | None = None, schema: dict | None = None) -> int:
     """Exact prompt size from Anthropic's token-counting endpoint (free; no text is generated)."""
     client = _client()
     try:
-        return int(client.messages.count_tokens(**request_params(documents_xml, task, model)).input_tokens)
+        return int(client.messages.count_tokens(**request_params(documents_xml, task, model, system, schema)).input_tokens)
     except anthropic.AuthenticationError as e:
         raise LLMError("auth", "The Anthropic API rejected the API key (401). Check ANTHROPIC_API_KEY.") from e
     except anthropic.PermissionDeniedError as e:
@@ -162,9 +166,46 @@ def probe_schema(model: str) -> Usage:
 
 
 def run_analysis(documents_xml: str, task: str, model: str, max_tokens: int | None = None) -> LLMResult:
+    msg, usage, max_tok = _send(request_params(documents_xml, task, model), model, max_tokens)
+    text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")
+    try:
+        data = extract_json(text)
+        output, skipped = to_analysis(WireOutput.model_validate(data))
+    except json.JSONDecodeError as e:
+        raise LLMError("invalid_output", f"The model response was not valid JSON ({e.msg} at character {e.pos}).", usage) from e
+    except ValidationError as e:
+        # Field paths and messages only: the offending values may contain source text.
+        detail = "; ".join(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()[:5])
+        raise LLMError("invalid_output", f"The model response did not match the analysis schema: {detail}", usage) from e
+    return LLMResult(output=output, usage=usage, raw=data, skipped=skipped)
+
+
+@dataclass
+class StageResult:
+    data: dict
+    usage: Usage
+
+
+def run_stage(documents_xml: str, task: str, model: str, system: str, schema: dict, model_cls, max_tokens: int) -> StageResult:
+    """One stage of a staged analysis: a single paid request with its own instructions and output schema. The response is
+    validated against `model_cls`; the parsed JSON is returned for the stage to convert."""
+    msg, usage, _ = _send(request_params(documents_xml, task, model, system, schema), model, max_tokens)
+    text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")
+    try:
+        data = extract_json(text)
+        model_cls.model_validate(data)
+    except json.JSONDecodeError as e:
+        raise LLMError("invalid_output", f"The model response was not valid JSON ({e.msg} at character {e.pos}).", usage) from e
+    except ValidationError as e:
+        detail = "; ".join(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()[:5])
+        raise LLMError("invalid_output", f"The model response did not match the stage schema: {detail}", usage) from e
+    return StageResult(data=data, usage=usage)
+
+
+def _send(params: dict, model: str, max_tokens: int | None):
+    """Streams one Messages request. No retries beyond the configured SDK setting, no fallback model."""
     s = config.settings
     client = _client()
-    params = request_params(documents_xml, task, model)
     params["max_tokens"] = max_tokens or s.max_output_tokens
     try:
         with client.messages.stream(**params) as stream:
@@ -193,22 +234,14 @@ def run_analysis(documents_xml: str, task: str, model: str, max_tokens: int | No
     if msg.stop_reason == "refusal":
         raise LLMError("refusal", "The model declined to analyse these documents (safety refusal).", usage)
     if msg.stop_reason == "max_tokens":
-        raise LLMError(
+        err = LLMError(
             "truncated",
             f"The analysis was cut off at the output limit ({params['max_tokens']} tokens). Select fewer sources or raise MERIDIAN_MAX_OUTPUT_TOKENS.",
             usage,
         )
-    text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")
-    try:
-        data = extract_json(text)
-        output, skipped = to_analysis(WireOutput.model_validate(data))
-    except json.JSONDecodeError as e:
-        raise LLMError("invalid_output", f"The model response was not valid JSON ({e.msg} at character {e.pos}).", usage) from e
-    except ValidationError as e:
-        # Field paths and messages only: the offending values may contain source text.
-        detail = "; ".join(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()[:5])
-        raise LLMError("invalid_output", f"The model response did not match the analysis schema: {detail}", usage) from e
-    return LLMResult(output=output, usage=usage, raw=data, skipped=skipped)
+        err.partial_text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")  # type: ignore[attr-defined]
+        raise err
+    return msg, usage, params["max_tokens"]
 
 
 def _api_message(e: anthropic.APIStatusError) -> str:

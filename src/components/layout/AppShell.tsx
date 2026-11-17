@@ -7,6 +7,7 @@ import { ProvenanceTag } from '@/components/shared/intel'
 import { DemoBanner, NoticeToast } from '@/components/shared/live'
 import { CommandPalette } from './CommandPalette'
 import { Sidebar } from './Sidebar'
+import { RecoverableRunBanner } from '@/components/visual/workflow'
 
 const titles: Record<string, string> = {
   '/': 'Research Launchpad',
@@ -77,6 +78,7 @@ export function AppShell() {
             </div>
           )}
           {!studio && readOnly && <HistoricalBanner />}
+          {!location.pathname.startsWith('/run') && <RecoverableRunBanner />}
           <main id="main-scroll" className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             <Outlet />
           </main>

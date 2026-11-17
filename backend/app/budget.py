@@ -164,10 +164,14 @@ def allowance_counts(conn, user_id: str) -> dict:
             "refunded": rows.get("refunded", 0), "remaining": max(limit - used, 0)}
 
 
-def reserve(run_id: str, project_id: str | None, model: str, amount: float, long_context: bool, user_id: str | None = None) -> None:
+def reserve(run_id: str, project_id: str | None, model: str, amount: float, long_context: bool, user_id: str | None = None,
+            ledger_id: str | None = None, allowance: bool = True) -> str:
     """Atomically check every limit and reserve `amount` (and, in friends mode, one of the user's analyses).
+    `allowance=False`: a further approval for an analysis that already counted against the user's allowance (a workflow
+    resume): every spending limit is still checked, but no second analysis is taken from the allowance.
     Raises BudgetError if anything does not fit; nothing is reserved in that case."""
     s = config.settings
+    ledger_id = ledger_id or f"sp_{uuid.uuid4().hex[:12]}"
     with _spend_guard(), db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         own = _total(_committed(conn))
@@ -193,23 +197,25 @@ def reserve(run_id: str, project_id: str | None, model: str, amount: float, long
                     f"Refused: this analysis could cost up to ${amount:.4f}, but only ${max(shared_left, 0):.4f} of the shared "
                     f"${s.shared_budget_usd:.2f} demo budget remains. No request was sent.",
                 )
-            if allowance_counts(conn, user_id)["remaining"] <= 0:
+            if allowance and allowance_counts(conn, user_id)["remaining"] <= 0:
                 raise BudgetError(429, f"You have used all {s.analyses_per_user} of your AI analyses. Opening and reviewing existing analyses stays free.")
         now = db.now_iso()
         if s.friends_mode:
-            conn.execute(
-                "INSERT INTO analysis_allowance (id, user_id, run_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                (f"al_{uuid.uuid4().hex[:12]}", user_id, run_id, "reserved", now, now),
-            )
+            if allowance:
+                conn.execute(
+                    "INSERT INTO analysis_allowance (id, user_id, run_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                    (f"al_{uuid.uuid4().hex[:12]}", user_id, run_id, "reserved", now, now),
+                )
             conn.execute(
                 "INSERT INTO spend_ledger (id, run_id, project_id, model, status, reserved_usd, long_context, created_at, updated_at, user_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (f"sp_{uuid.uuid4().hex[:12]}", run_id, project_id, model, "reserved", amount, int(long_context), now, now, user_id),
+                (ledger_id, run_id, project_id, model, "reserved", amount, int(long_context), now, now, user_id),
             )
         else:
             conn.execute(
                 "INSERT INTO spend_ledger (id, run_id, project_id, model, status, reserved_usd, long_context, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (f"sp_{uuid.uuid4().hex[:12]}", run_id, project_id, model, "reserved", amount, int(long_context), now, now),
+                (ledger_id, run_id, project_id, model, "reserved", amount, int(long_context), now, now),
             )
+    return ledger_id
 
 
 def _settle_allowance(conn, run_id: str, status: str, note: str) -> None:
@@ -236,6 +242,40 @@ def record(run_id: str, model: str, input_tokens: int, output_tokens: int, cache
         )
         _settle_allowance(conn, run_id, "consumed", note or "request completed")
     return amount
+
+
+def record_stages(run_id: str, model: str, stages: list[tuple[int, int, int, int]], note: str = "") -> float:
+    """Record a staged analysis (several requests under one approval). Each request is priced on its own prompt size, so
+    three standard-rate requests are not billed as one long-context request; the ledger keeps the summed tokens."""
+    amount = round(sum(usage_cost_usd(model, i, o, r, w) for i, o, r, w in stages), 6)
+    threshold = config.MODEL_CATALOG[model].long_context_threshold if model in config.MODEL_CATALOG else None
+    long = any((i + r + w) > (threshold or 10**12) for i, o, r, w in stages)
+    tot = [sum(x[k] for x in stages) for k in range(4)]
+    with _lock, db.connect() as conn:
+        conn.execute(
+            """UPDATE spend_ledger SET status='recorded', amount_usd=?, input_tokens=?, output_tokens=?, cache_read_tokens=?,
+               cache_write_tokens=?, long_context=?, note=?, updated_at=? WHERE run_id=?""",
+            (amount, tot[0], tot[1], tot[2], tot[3], int(long), note, db.now_iso(), run_id),
+        )
+        _settle_allowance(conn, run_id, "consumed", note or "request completed")
+    return amount
+
+
+def settle_entry(ledger_id: str, amount: float, tokens: tuple[int, int, int, int], note: str) -> None:
+    """Settle one approval of a workflow run: `amount` is what its tasks cost (from Anthropic-reported usage) plus, for any
+    task whose billing is uncertain, that task's exact maximum. Never more than the amount reserved for the approval."""
+    with _lock, db.connect() as conn:
+        conn.execute(
+            """UPDATE spend_ledger SET status='recorded', amount_usd=MIN(?, reserved_usd), input_tokens=?, output_tokens=?, cache_read_tokens=?,
+               cache_write_tokens=?, note=?, updated_at=? WHERE id=? AND status='reserved'""",
+            (round(amount, 6), *tokens, note, db.now_iso(), ledger_id),
+        )
+
+
+def settle_allowance(run_id: str, billed: bool, note: str) -> None:
+    """Workflow runs: the user's analysis is consumed once anything was (or may have been) billed, and refunded otherwise."""
+    with _lock, db.connect() as conn:
+        _settle_allowance(conn, run_id, "consumed" if billed else "refunded", note)
 
 
 def release(run_id: str, note: str) -> None:

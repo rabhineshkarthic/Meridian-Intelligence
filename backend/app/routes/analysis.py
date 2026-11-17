@@ -23,6 +23,7 @@ class AnalysisIn(BaseModel):
     # The maximum cost the analyst confirmed in the UI. Required for live runs; must cover the server's estimate.
     confirmedMaxCostUsd: float | None = Field(default=None, ge=0, le=1000)
     allowLongContext: bool = False
+    analysisMode: str | None = Field(default=None, pattern="^(single|staged)$")
 
 
 class EstimateIn(BaseModel):
@@ -31,6 +32,7 @@ class EstimateIn(BaseModel):
     model: str | None = None
     # True also asks Anthropic's free token-counting endpoint for the exact prompt size (sends the documents).
     exact: bool = False
+    analysisMode: str | None = Field(default=None, pattern="^(single|staged)$")
 
 
 class ReviewIn(BaseModel):
@@ -87,7 +89,8 @@ def _latest_completed(conn, project_id: str) -> dict | None:
 def run_analysis(project_id: str, body: AnalysisIn, request: Request) -> dict:
     try:
         return start_run(project_id, body.question, body.questionId, body.sourceIds, body.model or config.settings.default_model,
-                         body.provider, body.force, body.confirmedMaxCostUsd, body.allowLongContext, user_id=auth.current_user_id(request))
+                         body.provider, body.force, body.confirmedMaxCostUsd, body.allowLongContext, user_id=auth.current_user_id(request),
+                         analysis_mode=body.analysisMode)
     except PipelineError as e:
         raise _err(e) from e
 
@@ -99,7 +102,8 @@ def estimate_analysis(project_id: str, body: EstimateIn) -> dict:
         # The exact count still happens server-side before every paid request; on-demand counts are owner-only.
         raise HTTPException(403, "On-demand exact token counts are not available in the invite-only demo.")
     try:
-        return estimate_run(project_id, body.question, body.sourceIds, body.model or config.settings.default_model, body.exact)
+        return estimate_run(project_id, body.question, body.sourceIds, body.model or config.settings.default_model, body.exact,
+                            analysis_mode=getattr(body, "analysisMode", None))
     except PipelineError as e:
         raise _err(e) from e
 
@@ -322,3 +326,43 @@ def add_evaluation(project_id: str, body: EvaluationIn) -> dict:
 def delete_evaluation(project_id: str, eval_id: str) -> None:
     with db.connect() as conn:
         conn.execute("DELETE FROM evaluations WHERE id=? AND project_id=?", (eval_id, project_id))
+
+
+# ── Corrections: shown beside the statement they correct; the saved AI output is never edited ──
+
+
+class CorrectionIn(BaseModel):
+    runId: str = Field(min_length=3, max_length=40)
+    target: Literal["finding", "executiveSummary", "takeaway", "aiLimitations", "recommendation", "implication", "benchmark", "contradiction", "other"]
+    targetId: str | None = Field(default=None, max_length=40)
+    statement: str = Field(default="", max_length=2000)
+    correction: str = Field(min_length=3, max_length=2000)
+    by: str = Field(default="Analyst", max_length=80)
+
+
+class CorrectionResolveIn(BaseModel):
+    resolution: str = Field(default="", max_length=1000)
+    by: str = Field(default="Analyst", max_length=80)
+
+
+@router.post("/projects/{project_id}/corrections", status_code=201)
+def add_correction(project_id: str, body: CorrectionIn, request: Request) -> dict:
+    with db.connect() as conn:
+        if not conn.execute("SELECT 1 FROM runs WHERE id=? AND project_id=?", (body.runId, project_id)).fetchone():
+            raise HTTPException(404, "Run not found in this project.")
+        cid = f"C-{uuid.uuid4().hex[:8]}"
+        conn.execute(
+            "INSERT INTO corrections (id, run_id, project_id, kind, target, target_id, statement, correction, author, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, body.runId, project_id, "analyst", body.target, body.targetId, body.statement.strip(), body.correction.strip(),
+             _member(request, body.by), "active", db.now_iso()))
+    return {"id": cid}
+
+
+@router.post("/projects/{project_id}/corrections/{correction_id}/resolve")
+def resolve_correction(project_id: str, correction_id: str, body: CorrectionResolveIn, request: Request) -> dict:
+    with db.connect() as conn:
+        n = conn.execute("UPDATE corrections SET status='resolved', resolution=?, resolved_at=? WHERE id=? AND project_id=? AND status='active'",
+                         (f"{body.resolution.strip()} ({_member(request, body.by)})".strip(), db.now_iso(), correction_id, project_id)).rowcount
+    if not n:
+        raise HTTPException(404, "Active correction not found.")
+    return {"id": correction_id, "status": "resolved"}

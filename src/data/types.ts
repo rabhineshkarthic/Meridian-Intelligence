@@ -57,6 +57,20 @@ export interface Source {
   /** Extracted words (whitespace-separated) across the source's citable passages. */
   wordCount?: number | null
   rawDate?: string
+  /** Live: geographic scope from the analyst-set region (US, Global, Company-wide, Other country); null when not determinable. */
+  scope?: Scope | null
+  /** Underlying organisation or dataset, when it differs from the publisher (analyst-set). */
+  origin?: string
+  /** The organisation this document's evidence comes from, for counting independent sources. */
+  independenceGroup?: string | null
+}
+
+export type Scope = 'US' | 'Global' | 'Company-wide' | 'Other country'
+
+/** Where a finding's verified supporting evidence comes from (computed from its documents' scope, never stored). */
+export interface EvidenceScope {
+  scope: 'US' | 'Non-US' | 'Mixed' | null
+  label: string
 }
 
 export type FindingCategory =
@@ -94,6 +108,32 @@ export interface Finding {
   /** Live analysis: result of checking citations against source text. */
   evidenceStatus?: EvidenceStatus
   rejectedCitations?: number
+  /** Live: scope of the verified supporting documents. */
+  evidenceScope?: EvidenceScope
+  /** Live, staged analysis: the geography the model stated for the finding. */
+  declaredScope?: string | null
+  /** Live: figures in the statement that none of the finding's own cited passages contain. */
+  unsupportedFigures?: string[]
+  /** Live: documents cited only as context that are not US-specific. */
+  nonUsContext?: string[]
+  /** Live: supporting documents versus the independent organisations behind them. */
+  independence?: Independence
+  /** Workflow runs: the module that produced the finding, its period, deterministic checks and related claims. */
+  module?: string
+  period?: string
+  checks?: { kind: string; text: string }[]
+  relatedTo?: string[]
+  /** Quotation matching only: how many cited quotations were found in the source text (not proof the claim is true). */
+  citationCheck?: { total: number; exact: number; supporting: number }
+  /** Workflow runs: whether the claim reports a historical figure, a forecast or an estimate, and what is counted. */
+  nature?: string
+  definition?: string
+}
+
+export interface Independence {
+  documents: number
+  independent: number
+  groups: { label: string; sourceIds: string[] }[]
 }
 
 export type EvidenceStatus = 'validated' | 'partial' | 'insufficient'
@@ -130,7 +170,10 @@ export interface Contradiction {
   /** Live analysis: date, geography and definition of each claim. */
   scopeCheck?: string
   /** Live analysis: "unclear" = comparability could not be established; shown for analyst review. */
-  comparability?: 'comparable' | 'unclear'
+  comparability?: 'comparable' | 'unclear' | 'not_comparable'
+  /** Workflow runs: what kind of disagreement this is (a genuine contradiction, a revision of an earlier figure, or a
+   *  difference of definition, period or geography that is not a contradiction). */
+  category?: 'contradiction' | 'revision' | 'definition' | 'period' | 'geography'
   resolution: 'Unresolved' | 'Under review' | 'Explained'
   /** Live projects: the analyst's saved decision (separate from the AI assessment). */
   review?: ContradictionReview | null
@@ -174,6 +217,18 @@ export interface Competitor {
   x?: number
   y?: number
   evidence?: string[]
+  /** Workflow runs: the company's role (direct competitor, supplier...) and how it was determined. */
+  role?: string
+  roleLabel?: string
+  roleBasis?: string
+  /** Workflow runs: verified profile statements (products, pricing position, strategy, strengths, weaknesses...). */
+  profile?: CompetitorProfileItem[]
+}
+
+export interface CompetitorProfileItem {
+  dimension: string
+  text: string
+  evidence: string[]
 }
 
 export interface MatrixCell {
@@ -228,7 +283,164 @@ export interface Project {
   landscapeInsights: string[]
   executiveSummary: string
   recommendations: string[]
+  /** Staged analysis: recommendations with the verified findings they rest on. */
+  recommendationDetails?: RecommendationDetail[]
   analysis?: AnalysisInfo
+  /** Workflow runs only: like-for-like benchmark, module checklist, evidence gaps and the synthesis subset. */
+  benchmark?: Benchmark | null
+  insightDetails?: { title: string; text: string; cells: string[]; group: string }[]
+  evidenceGaps?: { module: string; text: string }[]
+  aiLimitations?: string
+  priorityFindings?: string[]
+  workflow?: WorkflowSummary | null
+  systemNotes?: { at: string; text: string; changes: string[]; state?: 'current' | 'resolved' }[]
+  /** Workflow runs: revised figures and differences of definition, period or geography (not contradictions). */
+  sourceDifferences?: Contradiction[]
+  /** Corrections shown beside the statements they correct; the saved AI output is never edited. */
+  corrections?: Correction[]
+  /** Documents uploaded, indexed, selected, sent to the AI and cited by verified evidence. */
+  documentCoverage?: DocumentCoverage | null
+  /** How analyst decisions on this run were recorded (count, time span, notes); flags approvals made in rapid succession. */
+  reviewPace?: { decisions: number; approved: number; withNotes: number; spanSeconds: number; medianGapSeconds: number | null; rapid: boolean; note: string } | null
+}
+
+export interface Correction {
+  id: string
+  kind: 'system' | 'analyst'
+  target: string
+  targetId?: string | null
+  status: 'active' | 'resolved'
+  statement: string
+  text: string
+  author: string
+  at: string | null
+  resolvedAt?: string | null
+  resolution?: string
+}
+
+export interface DocumentCoverage {
+  uploaded: number
+  indexed: number
+  selected: number
+  sentToAi: number
+  cited: number
+  passagesIndexed: number
+  passagesSent: number
+  notSent: { sourceId: string; title: string }[]
+  sentNotCited: { sourceId: string; title: string; passagesSent: number }[]
+  unusedRelevant: { sourceId: string; title: string; module?: string; reason?: string }[]
+  perSource: Record<string, { sent: number; cited: number; indexed: number }>
+}
+
+export type ModuleStatus = 'verified' | 'limited' | 'incomplete' | 'insufficient' | 'failed' | 'not_started' | 'not_applicable'
+
+export interface WorkflowModule {
+  key: string
+  label: string
+  status: ModuleStatus
+  statusLabel: string
+  notes: string[]
+  counts: Record<string, number>
+  tasks: string[]
+  resumable: boolean
+}
+
+export interface WorkflowSummary {
+  modules: WorkflowModule[]
+  outcome: 'complete' | 'incomplete'
+  incompleteModules: string[]
+}
+
+export interface BenchmarkCell {
+  id: string
+  competitorId: string
+  company: string
+  value: number | null
+  values: number[]
+  conflict: boolean
+  display: string
+  text: string
+  basis: string
+  evidence: string[]
+  sourceIds: string[]
+  position: 'advantage' | 'parity' | 'gap' | null
+  /** Display fields computed by MarketRadar from the compared cells (neutral rank, market context, small base). */
+  rank?: number
+  rankOf?: number
+  rankLabel?: string
+  vsMarket?: 'above' | 'below' | 'equal'
+  smallBase?: boolean
+  tableRow?: string
+  tableHeader?: string
+}
+
+export interface BenchmarkGroup {
+  id: string
+  metric: string
+  unit: string
+  period: string
+  geography: string
+  direction: 'higher' | 'lower' | 'neither'
+  label: string
+  cells: BenchmarkCell[]
+  basisDiffers: boolean
+  notes: string[]
+  marketContext?: { label: string; display: string; value: number; sourceId: string; note: string }
+  smallBaseNote?: string
+  level?: string
+}
+
+export interface Benchmark {
+  metrics: { name: string; unit: string; direction: string }[]
+  groups: BenchmarkGroup[]
+  facts: { id: string; company: string; metric: string; period: string; geography: string; issues: string[] }[]
+  notComparable: { factId: string; competitorId: string; company: string; metric: string; period: string; geography: string; display: string; reason: string; evidence: string[] }[]
+  missing: { company: string; metric: string; reason: string }[]
+  /** Companies identified as suppliers: listed, never compared with direct competitors. */
+  suppliers?: { name: string; basis: string }[]
+  /** Important companies the documents name but give too little evidence on to assess. */
+  notAssessed?: { company: string; reason: string }[]
+}
+
+export interface RecommendationDetail {
+  id: string
+  title: string
+  text: string
+  priority: string
+  horizon: string
+  findingIds: string[]
+  /** Workflow runs: structured recommendation fields (absent on earlier runs). */
+  owner?: string
+  implementation?: string
+  risks?: string
+  validate?: string
+  cellIds?: string[]
+  checks?: { kind: string; text: string }[]
+}
+
+export interface CompletenessCategory {
+  key: string
+  label: string
+  requested: { min: number; max: number | null; required: boolean }
+  /** What the model returned before verification; null when the saved response cannot be read. */
+  returned: number | null
+  kept: number
+  dropped: number
+  status: 'ok' | 'missing' | 'none' | 'dropped' | 'below' | 'above' | 'unknown' | ModuleStatus
+  note: string
+  /** Workflow runs: verified outputs per kind, and whether failed or skipped tasks can be resumed. */
+  counts?: Record<string, number>
+  resumable?: boolean
+}
+
+export interface Completeness {
+  categories: CompletenessCategory[]
+  stages: { key: string; label: string; status: string; promptTokens?: number | null; outputTokens?: number | null; costUsd?: number | null; error?: string | null; countedAtMaximum?: boolean }[]
+  missing: string[]
+  summary: string
+  /** Workflow runs: one row per analytical module; outcome = complete only when no relevant module failed or did not start. */
+  workflow?: boolean
+  outcome?: 'complete' | 'incomplete'
 }
 
 export interface RunUsage {
@@ -256,6 +468,8 @@ export interface RunBilling {
   inputTokens: number
   outputTokens: number
   note: string
+  /** Workflow runs with several approvals (first run and resumes): number of ledger entries summed here. */
+  approvals?: number
 }
 
 export interface RunInfo {
@@ -291,6 +505,9 @@ export interface RunInfo {
   billing?: RunBilling | null
   /** Team workspace: the member who launched this paid run. */
   startedBy?: string | null
+  analysisMode?: 'single' | 'staged' | 'workflow'
+  /** Workflow runs: complete, or incomplete (some relevant module failed or did not start; resumable). */
+  outcome?: 'complete' | 'incomplete' | null
 }
 
 export interface AnalysisInfo {
@@ -301,6 +518,8 @@ export interface AnalysisInfo {
   latestRun: RunInfo | null
   question: string
   stale: string[]
+  /** Requested versus returned analytical categories, from the saved response (read-only check). */
+  completeness?: Completeness | null
   /** IDs of sources that are MarketRadar's bundled synthetic sample documents. */
   syntheticSources?: string[]
   validation: {

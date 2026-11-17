@@ -360,7 +360,7 @@ export function CompanyMatrix({ onSelect, compact }: { onSelect: (s: Selection) 
                                 </div>
                                 <div className="mt-0.5">{cell.signal}</div>
                                 <div className="mt-1 text-ink-500">
-                                  Sources: {cell.sourceIds.join(', ')} · {live ? 'AI-assessed' : 'analyst-coded'} {positionWord[p]} within this peer set, not a measured score. Select for the quotations.
+                                  Sources: {cell.sourceIds.join(', ')} · {project.benchmark ? 'computed' : live ? 'AI-assessed' : 'analyst-coded'} {positionWord[p]} within this peer set, not a measured score. Select for the quotations.
                                 </div>
                               </>
                             ),

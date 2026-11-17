@@ -256,6 +256,9 @@ function EmailCode({
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
             Enter the 6-digit code we sent to <span className="font-medium text-ink-900">{pending.email}</span> to open MarketRadar.
           </p>
+          <p className="mt-1 text-xs leading-relaxed text-ink-500" data-signin-hint>
+            Enter it in this browser. Each new code replaces the previous one, so use the most recent email.
+          </p>
         </div>
       </div>
       <form
@@ -296,7 +299,7 @@ function EmailCode({
         </p>
       )}
       <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-500">
-        <span>No email? Check your spam folder.</span>
+        <span>No email within 2 minutes? Check spam, junk or quarantine.</span>
         <button type="button" onClick={send} disabled={busy || wait > 0} className="font-medium text-accent-700 hover:underline disabled:text-ink-400 disabled:no-underline" data-resend>
           {wait > 0 ? `Send a new code (${wait}s)` : 'Send a new code'}
         </button>

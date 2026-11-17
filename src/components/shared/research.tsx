@@ -133,7 +133,10 @@ export function coverageFacts(project: Project) {
   const notIncluded = project.sources.filter((s) => !analysed.includes(s.id)).map((s) => s.id)
   const c = run.coverage
   let reading: string
+  const dc = project.documentCoverage
   if (run.isMock) reading = 'Mock run: no AI model read the documents. Output is for software testing only.'
+  else if (run.analysisMode === 'workflow' && dc)
+    reading = `Modular workflow: each task read only the passages selected for its topic. ${dc.passagesSent.toLocaleString()} of ${dc.passagesIndexed.toLocaleString()} extracted passages, from ${dc.sentToAi} of ${dc.selected} selected documents, reached the AI; ${dc.cited} documents are cited in the verified results. The remaining text was not read.`
   else if (c?.mode === 'focused')
     reading = `Focused reading: the AI read ${c.passagesSelected.toLocaleString()} of ${c.passagesTotal.toLocaleString()} extracted passages (${c.percentWords}% of ${c.wordsTotal.toLocaleString()} words) from ${c.documentsRepresented} of ${c.documents} selected documents. Passages were chosen by keyword relevance to the question; the remaining text was not read.`
   else

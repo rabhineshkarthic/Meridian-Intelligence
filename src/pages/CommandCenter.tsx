@@ -13,7 +13,10 @@ import { SourceCoverageChart } from '@/components/charts/evidence'
 import { AgreementBar, More, ReviewChip, SupportPips, ThemeDistribution } from '@/components/visual/blocks'
 import { CompanyMatrix } from '@/components/visual/compare'
 import { DocSquares } from '@/components/visual/VisualBrief'
+import { LandscapeInsights, Recommendations } from '@/components/visual/quality'
 import { analysedIds, docOf, findingsByTheme, priorityFindings } from '@/lib/visual'
+import { BenchmarkView, WorkflowPanel } from '@/components/visual/workflow'
+import { CoveragePanel } from '@/components/shared/trust'
 
 const STATUS: { key: VerificationStatus; label: string; color: string; cls: string }[] = [
   { key: 'verified', label: 'Verified', color: '#14917F', cls: 'bg-accent-500' },
@@ -162,6 +165,38 @@ export default function CommandCenter() {
             </div>
           </div>
 
+          {project.documentCoverage && (
+            <Panel className="p-4" data-cc-coverage>
+              <div className="mb-2.5 flex items-baseline justify-between">
+                <h2 className="text-[13px] font-semibold text-ink-900">Document coverage</h2>
+                <span className="text-[11px] text-ink-500">Which documents actually reached the AI and the verified results</span>
+              </div>
+              <CoveragePanel />
+            </Panel>
+          )}
+
+          {project.workflow && (
+            <Panel className="p-4" data-cc-workflow>
+              <div className="mb-2.5 flex items-baseline justify-between">
+                <h2 className="text-[13px] font-semibold text-ink-900">Analysis modules</h2>
+                <span className="text-[11px] text-ink-500">What was analysed, what was not, and why</span>
+              </div>
+              <WorkflowPanel />
+            </Panel>
+          )}
+
+          {project.mode === 'live' && (project.recommendations.length > 0 || (project.recommendationDetails?.length ?? 0) > 0) && (
+            <Panel className="p-4">
+              <div className="mb-2 flex items-baseline justify-between">
+                <h2 className="text-[13px] font-semibold text-ink-900">Recommendations</h2>
+                <Link to="/brief" className="text-xs font-medium text-accent-700 hover:text-accent-600">
+                  Intelligence Brief
+                </Link>
+              </div>
+              <Recommendations onSelect={setSelection} compact testId="cc" />
+            </Panel>
+          )}
+
           {/* Competitor comparison, where the saved analysis supports one */}
           <Panel className="p-4">
             <div className="mb-3 flex items-baseline justify-between">
@@ -173,7 +208,12 @@ export default function CommandCenter() {
                 Compare sources
               </Link>
             </div>
-            <CompanyMatrix onSelect={setSelection} compact />
+            {project.mode === 'live' && project.landscapeInsights.length > 0 && (
+              <div className="mb-3">
+                <LandscapeInsights testId="cc" />
+              </div>
+            )}
+            {project.benchmark ? <BenchmarkView onSelect={setSelection} /> : <CompanyMatrix onSelect={setSelection} compact />}
           </Panel>
 
           <More summary="Reading coverage per document" testId="cc-coverage">

@@ -104,6 +104,89 @@ export interface ApiConfig {
   budget: { budgetUsd: number; overallBudgetUsd?: number; maxCostPerAnalysisUsd: number; maxInputTokens: number; maxOutputTokens: number; retries: number; promptCache: boolean }
   limits: { maxFileMb: number; maxSources: number; maxAnalysisChars: number; maxProjectWords?: number; accept: string[] }
   promptVersion: string
+  /** single = one request; staged = three; workflow = planned modular tasks with checkpoints and resume. */
+  analysisMode?: 'single' | 'staged' | 'workflow'
+}
+
+/** The workflow plan shown before approval. Built locally by the backend: nothing is sent to Anthropic. */
+export interface WorkflowPlan {
+  question: string
+  modules: {
+    key: string
+    label: string
+    paid: boolean
+    status: 'planned' | 'insufficient' | 'not_applicable' | 'excluded'
+    reasons: string[]
+    coverage: { passages?: number; documents: number; independentSources: number; documentIds?: string[]; sourceGroups?: { label: string; sourceIds: string[] }[] } | null
+    tasks: string[]
+  }[]
+  tasks: { key: string; module: string; kind: string; label: string; estPromptTokens: number; maxOutputTokens: number; estMaxCostUsd: number; dynamic: string; params: { documentIds?: string[] } }[]
+  requests: number
+  maxCostUsd: number
+  perAnalysisCapUsd: number
+  remainingBudgetUsd: number
+  withinCap: boolean
+  withinBudget: boolean
+  warnings: string[]
+  documents: number
+  independentSources: number
+  modelLabel: string
+  method: string
+  sourceIds: string[]
+}
+
+export interface WorkflowTask {
+  key: string
+  module: string
+  kind: string
+  label: string
+  status: 'queued' | 'counting' | 'sending' | 'completed' | 'partial' | 'failed' | 'uncertain' | 'skipped' | 'budget' | 'insufficient' | 'not_applicable' | 'planned'
+  note: string
+  attempts: number
+  estimatedMaxUsd: number
+  maxCostUsd: number | null
+  costUsd: number
+  countedAtMax: boolean
+  promptTokens: number | null
+  inputTokens: number
+  outputTokens: number
+  problems: string[]
+  counts: Record<string, number>
+  dynamic: string
+  documents: string[]
+  companies: string[]
+}
+
+export interface WorkflowDetail {
+  runId: string
+  status: string
+  stage: string
+  outcome: 'complete' | 'incomplete' | null
+  modules: import('@/data/types').WorkflowModule[]
+  tasks: WorkflowTask[]
+  approvals: { id: string; kind: 'start' | 'resume'; approved_usd: number; status: string; settled_usd: number | null; created_at: string }[]
+  runSpentUsd: number
+  perAnalysisCapUsd: number
+  costUsd: number
+}
+
+export interface ResumePlan {
+  runId: string
+  tasks: { key: string; label: string; module: string; status: string; reason: string; maxCostUsd: number }[]
+  requests: number
+  maxCostUsd: number
+  runSpentUsd: number
+  perAnalysisCapUsd: number
+  capRoomUsd: number
+  remainingBudgetUsd: number
+  withinCap: boolean
+  uncertainTasks: string[]
+  uncertainLabels?: string[]
+  /** Tasks not offered because they need a task whose billing is uncertain (and not included). */
+  waiting?: { key: string; label: string; reason: string }[]
+  includeUncertain: boolean
+  refresh: boolean
+  note: string
 }
 
 export interface ProjectSummary {
@@ -153,6 +236,8 @@ export interface AnalysisRequest {
   /** The maximum cost the analyst confirmed. Required for live runs. */
   confirmedMaxCostUsd?: number
   allowLongContext?: boolean
+  /** Modular workflow: the modules the analyst approved and a key that makes a repeated request harmless. */
+  workflow?: { modules?: string[]; idempotencyKey: string }
 }
 
 /** Conservative local estimate from the backend. Nothing is sent to Anthropic to produce it. */
@@ -189,6 +274,9 @@ export interface CostEstimate {
   teamRemainingUsd?: number | null
   overallRemainingUsd?: number | null
   rates?: { inputPerMTok: number; outputPerMTok: number; longContextThreshold: number | null }
+  /** Staged analysis: one request per stage, each with its own maximum. */
+  analysisMode?: 'single' | 'staged'
+  stages?: { key: string; label: string; promptTokens: number; maxOutputTokens: number; maxCostUsd: number; longContext: boolean }[]
 }
 
 /** What the model read versus what the selected documents contain. */
@@ -347,13 +435,21 @@ export const api = {
     return out
   },
   getSource: (id: string, sid: string) => request<SourceDetail>(`/projects/${id}/sources/${sid}`),
-  updateSource: (id: string, sid: string, body: Partial<Pick<Source, 'title' | 'publisher' | 'type' | 'reliability' | 'region'>> & { date?: string }) =>
+  updateSource: (id: string, sid: string, body: Partial<Pick<Source, 'title' | 'publisher' | 'type' | 'reliability' | 'region' | 'origin'>> & { date?: string }) =>
     request<Source>(`/projects/${id}/sources/${sid}`, json('PATCH', body)),
   deleteSource: (id: string, sid: string) => request<void>(`/projects/${id}/sources/${sid}`, { method: 'DELETE' }),
   startAnalysis: (id: string, body: AnalysisRequest) => request<{ run: RunInfo; cached: boolean }>(`/projects/${id}/analysis`, json('POST', body)),
   estimate: (id: string, body: { question: string; sourceIds: string[]; model?: string }) =>
     request<CostEstimate>(`/projects/${id}/analysis/estimate`, json('POST', body)),
   usage: () => request<UsageSummary>('/usage'),
+  workflowPlan: (id: string, body: { question: string; sourceIds: string[]; model?: string; modules?: string[] }) =>
+    request<WorkflowPlan>(`/projects/${id}/workflow/plan`, json('POST', body)),
+  startWorkflow: (id: string, body: { question: string; questionId?: string; sourceIds: string[]; model?: string; modules?: string[]; confirmedMaxCostUsd: number; idempotencyKey: string }) =>
+    request<{ run: RunInfo; duplicate: boolean }>(`/projects/${id}/workflow`, json('POST', body)),
+  workflow: (runId: string) => request<WorkflowDetail>(`/runs/${runId}/workflow`),
+  resumePlan: (runId: string, body: { includeUncertain: boolean; refresh: boolean }) => request<ResumePlan>(`/runs/${runId}/workflow/resume-plan`, json('POST', body)),
+  resumeWorkflow: (runId: string, body: { includeUncertain: boolean; refresh: boolean; confirmedMaxCostUsd: number; idempotencyKey: string }) =>
+    request<{ run: RunInfo; duplicate: boolean }>(`/runs/${runId}/workflow/resume`, json('POST', body)),
   getRun: (runId: string) => request<RunInfo>(`/runs/${runId}`),
   listRuns: (id: string) => request<RunInfo[]>(`/projects/${id}/runs`),
   reviews: (id: string, runId?: string | null) =>

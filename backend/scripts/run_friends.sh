@@ -3,6 +3,7 @@
 # MERIDIAN_TEAM_WORKSPACE=false restores private per-member projects (rollback switch).
 # MERIDIAN_FRIENDS_DIST=<folder> serves a separately built frontend (so a rebuild never changes the demo on :8787).
 # MERIDIAN_EMAIL_OTP=true: email sign-in (link + 6-digit code); mail settings come from backend/.env (MERIDIAN_SMTP_*).
+# MERIDIAN_TEAM_WORKFLOW=true: modular workflow for team analyses (default false = single-pass only; set false again to roll back).
 # MERIDIAN_TRUST_LOCAL_PROXY=true: behind Tailscale Funnel, rate-limit by the visitor address the local proxy reports.
 # MERIDIAN_TEAM_ADMINS: comma-separated admin emails. Passed through when set in the shell; otherwise read from backend/.env.
 # Runs with an otherwise EMPTY environment (env -i); the API key is read from backend/.env by the backend only.
@@ -19,5 +20,5 @@ cd "$BACKEND"
 exec env -i HOME="$HOME" PATH="/usr/bin:/bin" LANG="${LANG:-en_US.UTF-8}" \
   MERIDIAN_FRIENDS_MODE=true MERIDIAN_DATA_DIR="$BACKEND/friends_data" MERIDIAN_DIST_DIR="${MERIDIAN_FRIENDS_DIST:-$ROOT/dist}" \
   MERIDIAN_TEAM_WORKSPACE="${MERIDIAN_TEAM_WORKSPACE:-true}" ${MERIDIAN_TEAM_ADMINS:+MERIDIAN_TEAM_ADMINS="$MERIDIAN_TEAM_ADMINS"} \
-  MERIDIAN_EMAIL_OTP="${MERIDIAN_EMAIL_OTP:-false}" MERIDIAN_TRUST_LOCAL_PROXY="${MERIDIAN_TRUST_LOCAL_PROXY:-false}" \
+  MERIDIAN_EMAIL_OTP="${MERIDIAN_EMAIL_OTP:-false}" MERIDIAN_TRUST_LOCAL_PROXY="${MERIDIAN_TRUST_LOCAL_PROXY:-false}" MERIDIAN_TEAM_WORKFLOW="${MERIDIAN_TEAM_WORKFLOW:-false}" \
   .venv/bin/python -m app.demo_gateway --mode friends --port "$PORT"

@@ -10,6 +10,7 @@ import { Panel, Segmented, Tip } from '@/components/ui/primitives'
 import { PageHeader } from '@/components/shared/intel'
 import { Inspector, type Selection } from '@/components/inspector/Inspector'
 import { AnalysisGate } from '@/components/shared/live'
+import { BenchmarkView } from '@/components/visual/workflow'
 
 type View = 'matrix' | 'map'
 
@@ -44,7 +45,7 @@ export default function CompetitiveLandscape() {
       <PageHeader
         eyebrow="Intelligence"
         title="Competitive Landscape"
-        description={`${project.competitors.length} companies · ${project.themes.length} strategic themes`}
+        description={roleSummary(project.competitors) + (project.benchmark ? '' : ` · ${project.themes.length} strategic themes`)}
         actions={
           hasMap && <Segmented
             value={view}
@@ -69,11 +70,19 @@ export default function CompetitiveLandscape() {
           ))}
         </div>
 
+        {project.benchmark && (
+          <Panel className="p-4" data-benchmark-panel>
+            <h2 className="text-sm font-semibold text-ink-900">Like-for-like benchmark</h2>
+            <p className="mb-3 mt-0.5 text-[12px] text-ink-500">Figures stated in the documents, compared only where metric, unit, period and geography match. Everything else is listed below with the reason it was not compared.</p>
+            <BenchmarkView onSelect={setSelection} />
+          </Panel>
+        )}
+
         {project.competitors.length === 0 && (
           <Panel className="px-5 py-8 text-center text-sm text-ink-500">The analysed sources did not contain enough evidence to compare companies.</Panel>
         )}
 
-        {project.competitors.length === 0 ? null : view === 'matrix' || !hasMap ? <Matrix active={activeCompetitor} selection={selection} onSelect={setSelection} /> : <PositionMap active={activeCompetitor} onSelect={setSelection} />}
+        {project.competitors.length === 0 || project.benchmark ? null : view === 'matrix' || !hasMap ? <Matrix active={activeCompetitor} selection={selection} onSelect={setSelection} /> : <PositionMap active={activeCompetitor} onSelect={setSelection} />}
 
         <section>
           <h2 className="mb-2.5 text-sm font-semibold text-ink-900">Company profiles</h2>
@@ -94,9 +103,19 @@ export default function CompetitiveLandscape() {
                     <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-navy-900 text-[10.5px] font-semibold text-white">{c.name.slice(0, 2).toUpperCase()}</span>
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-semibold text-ink-900">{c.name}</div>
-                      <div className="truncate text-2xs text-ink-500">{c.segment}</div>
+                      <div className="truncate text-2xs text-ink-500">{c.roleLabel ? `${c.roleLabel}${c.segment && c.segment !== 'Not stated' ? ` · ${c.segment}` : ''}` : c.segment}</div>
                     </div>
                   </div>
+                  {c.roleBasis && <div className="mt-1 text-[10.5px] text-ink-400" title={c.roleBasis}>Role {c.roleBasis.startsWith('tagged') ? 'stated by the AI' : 'classified by MarketRadar from the AI’s wording'}</div>}
+                  {(c.profile?.length ?? 0) > 0 && (
+                    <ul className="mt-2 space-y-1 text-[11.5px] leading-snug text-ink-700" data-profile={c.id}>
+                      {c.profile!.slice(0, 4).map((x, i) => (
+                        <li key={i}>
+                          <span className="font-semibold text-ink-800">{x.dimension}:</span> {x.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <div className="mt-3 flex gap-1">
                     {project.themes.map((t) => {
                       const cell = project.matrix[c.id]?.[t]
@@ -128,7 +147,7 @@ function Legend({ live }: { live: boolean }) {
       {(['Advantage', 'Parity', 'Gap'] as Position[]).map((p) => (
         <span key={p} className="flex items-center gap-1.5">
           <span className={cn('h-3 w-5 rounded-sm ring-1 ring-inset', positionStyle[p].cell)} />
-          <span className="font-medium">{p}</span>
+          <span className="font-medium">{positionStyle[p].label}</span>
         </span>
       ))}
       {!live && <span className="flex items-center gap-1.5">
@@ -152,7 +171,9 @@ function Matrix({ active, selection, onSelect }: { active: string | null; select
         <div className="flex items-center gap-1.5 text-xs text-ink-500">
           <Info className="size-3.5 shrink-0" />
           {project.mode === 'live'
-            ? 'Relative position within this peer set, assessed by AI from verified quotations — not a measured score. Unsupported cells are left blank.'
+            ? project.benchmark
+              ? 'Position computed by MarketRadar from the stated values within each like-for-like comparison (same metric, unit, period and geography), not assessed by the AI.'
+              : 'Relative position within this peer set, assessed by AI from verified quotations — not a measured score. Unsupported cells are left blank.'
             : 'Relative position within this peer set, analyst-coded from cited sources — not a measured score.'}
         </div>
         <Legend live={project.mode === 'live'} />
@@ -294,3 +315,10 @@ function splitAxis(label: string): [string, string] {
   return m ? [cap(m[1].trim()), cap(m[2].trim())] : ['Low', 'High']
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+function roleSummary(cs: { roleLabel?: string }[]): string {
+  if (!cs.some((c) => c.roleLabel)) return `${cs.length} companies`
+  const n: Record<string, number> = {}
+  cs.forEach((c) => (n[c.roleLabel ?? 'Role not stated'] = (n[c.roleLabel ?? 'Role not stated'] ?? 0) + 1))
+  return Object.entries(n).map(([k, v]) => `${v} ${k.toLowerCase()}${v === 1 ? '' : 's'}`).join(' · ')
+}

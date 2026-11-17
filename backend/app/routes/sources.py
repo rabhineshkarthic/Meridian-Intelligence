@@ -25,6 +25,8 @@ class SourcePatch(BaseModel):
     date: str | None = Field(default=None, max_length=40)
     reliability: Literal["High", "Medium", "Low", "Unrated"] | None = None
     region: str | None = Field(default=None, max_length=60)
+    # Underlying organisation or dataset, when it differs from the publisher (e.g. a brand of a larger research group).
+    origin: str | None = Field(default=None, max_length=120)
 
 
 def _project(conn, project_id: str) -> dict:
@@ -81,6 +83,10 @@ async def upload_sources(project_id: str, request: Request, files: list[UploadFi
                 if dup:
                     raise ExtractionError(f"Identical file already uploaded as {dup['id']}.")
             ex = extract(data, name)
+            near = _near_duplicates(project_id, [p.text for p in ex.passages])
+            if near:
+                ex.warnings.append("Near-duplicate of " + ", ".join(f"{sid} ({pct}% of wording shared)" for sid, pct in near)
+                                   + ": probably the same report or a republished copy. It counts as one independent source; set its origin if it is.")
             words = sum(count_words(p.text) for p in ex.passages)
             with db.connect() as conn:
                 have = sum(r["word_count"] for r in fill_word_counts(conn, [dict(x) for x in conn.execute("SELECT * FROM sources WHERE project_id=?", (project_id,))]))
@@ -118,6 +124,26 @@ async def upload_sources(project_id: str, request: Request, files: list[UploadFi
             row = dict(conn.execute("SELECT * FROM sources WHERE project_id=? AND id=?", (project_id, sid)).fetchone())
             accepted.append(source_public(row, len(ex.passages)))
     return {"accepted": accepted, "rejected": rejected}
+
+
+NEAR_DUPLICATE_DOC = 0.6
+
+
+def _near_duplicates(project_id: str, texts: list[str]) -> list[tuple[str, int]]:
+    """Existing documents of the project whose wording largely overlaps the new one (estimated from 5-word sequences)."""
+    from app import retrieval
+
+    new = retrieval.doc_sketch(texts)
+    if len(new) < 20:
+        return []
+    out = []
+    with db.connect() as conn:
+        for (sid,) in conn.execute("SELECT id FROM sources WHERE project_id=? ORDER BY CAST(SUBSTR(id,2) AS INTEGER)", (project_id,)).fetchall():
+            old = retrieval.doc_sketch([r[0] for r in conn.execute("SELECT text FROM passages WHERE project_id=? AND source_id=?", (project_id, sid))])
+            sim = retrieval.sketch_similarity(new, old)
+            if sim >= NEAR_DUPLICATE_DOC:
+                out.append((sid, round(100 * sim)))
+    return out
 
 
 @router.get("/{source_id}")

@@ -1,6 +1,6 @@
 import { ArrowRight, BookMarked, CircleAlert, FolderOpen, Library as LibraryIcon, Loader2, Lock, Plus, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { useLibrary, type Dossier } from '@/state/library'
@@ -200,7 +200,7 @@ function FolderButton({ active, onClick, label, code, n }: { active: boolean; on
 }
 
 const STATUS: Record<Dossier['status'], { label: string; spine: string; text: string }> = {
-  completed: { label: 'Completed', spine: 'bg-accent-500', text: 'text-accent-700' },
+  completed: { label: 'Run completed', spine: 'bg-accent-500', text: 'text-accent-700' },
   sample: { label: 'Sample', spine: 'bg-navy-400', text: 'text-navy-500' },
   failed: { label: 'Failed · nothing saved', spine: 'bg-signal-rose', text: 'text-signal-rose' },
   running: { label: 'In progress', spine: 'bg-signal-amber', text: 'text-signal-amber' },
@@ -208,14 +208,18 @@ const STATUS: Record<Dossier['status'], { label: string; spine: string; text: st
 }
 
 export function DossierCard({ d, open, current, delay = 0, compact }: { d: Dossier; open: () => void; current: boolean; delay?: number; compact?: boolean }) {
-  const st = STATUS[d.status]
+  // A workflow run whose relevant modules did not all complete is saved and openable, but never labelled "Completed".
+  const recoverable = d.run?.analysisMode === 'workflow' && d.status === 'failed'
+  const st = d.status === 'completed' && d.run?.outcome === 'incomplete'
+    ? { label: 'Incomplete · resumable', spine: 'bg-signal-amber', text: 'text-[#8A5D0A]' }
+    : recoverable ? { label: 'Incomplete · no verified result yet · resumable', spine: 'bg-signal-amber', text: 'text-[#8A5D0A]' } : STATUS[d.status]
   const openable = d.status === 'completed' || d.status === 'sample'
   const stats = [
     d.coverage?.mode === 'focused'
       ? `Focused: ${d.coverage.percentWords}% of ${d.coverage.wordsTotal.toLocaleString()} words, ${d.coverage.documentsRepresented} of ${d.coverage.documents} documents`
       : `${d.sourceCount} ${d.sourceCount === 1 ? 'source' : 'sources'} analysed`,
     d.findingCount !== null ? `${d.findingCount} findings` : null,
-    d.citations !== null ? `${d.citations} verified citations` : null,
+    d.citations !== null ? `${d.citations} citations matched to source text` : null,
     d.run ? (d.run.isMock ? 'Mock (no AI)' : d.run.modelLabel) : 'Synthetic data',
     d.run && !d.run.isMock && d.run.usage.costUsd ? `$${d.run.usage.costUsd.toFixed(4)}` : null,
   ].filter(Boolean)
@@ -266,6 +270,14 @@ export function DossierCard({ d, open, current, delay = 0, compact }: { d: Dossi
           >
             Open dossier <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
           </button>
+        ) : recoverable && d.run ? (
+          <Link
+            to={`/run/${d.run.id}`}
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-md border border-navy-900 px-4 text-sm font-medium text-navy-900 transition-colors hover:bg-paper sm:h-9"
+            data-open-recovery={d.run.id}
+          >
+            Review and resume <ArrowRight className="size-4" />
+          </Link>
         ) : null}
       </div>
     </article>

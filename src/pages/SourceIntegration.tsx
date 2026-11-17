@@ -126,6 +126,7 @@ export default function SourceIntegration() {
                       <th className="w-12 py-2 pl-3">ID</th>
                       <th className="py-2 pr-4">Document</th>
                       {!detail && <th className="py-2 pr-4">Published</th>}
+                      {isLive && !detail && <th className="py-2 pr-4">Scope</th>}
                       <th className="py-2 pr-4">Extraction</th>
                       <th className="py-2 pr-4 text-right">Words</th>
                       {!detail && <th className="py-2 pr-3">{run ? `In ${run.label}` : 'Analysed'}</th>}
@@ -168,6 +169,11 @@ export default function SourceIntegration() {
                             <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-ink-700">
                               {pub.text}
                               {pub.note && <div className="text-[11px] text-ink-400" title="Taken from the file's metadata, not stated in the document">{pub.note}</div>}
+                            </td>
+                          )}
+                          {isLive && !detail && (
+                            <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-ink-700" data-source-scope={s.scope ?? 'unknown'} title={s.region && s.region !== '—' ? `Region: ${s.region}` : 'Region not set'}>
+                              {s.scope ?? <span className="text-ink-400">Not set</span>}
                             </td>
                           )}
                           <td className="py-2.5 pr-4 text-xs">

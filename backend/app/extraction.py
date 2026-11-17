@@ -126,6 +126,101 @@ def _merge(paras: list[RawPassage]) -> list[RawPassage]:
     return out
 
 
+def table_passages(header: list[str], rows: list[list[str]], number: int, page: int | None = None, section: str | None = None,
+                   para_start: int = 0) -> list[RawPassage]:
+    """A table as citable passages that keep its structure: the column headers (where periods and units are stated) once at the
+    start of every passage, then one "Row:" per table row with its cells in column order. Rows are never split across passages."""
+    head = [clean(h) or f"Column {i + 1}" for i, h in enumerate(header)]
+    lead = f"Table {number} columns: {' | '.join(head)}."
+    out: list[RawPassage] = []
+    buf = lead
+    n = para_start
+    for r in rows:
+        cells = [clean(c or "") for c in r]
+        if not any(cells) or cells == head:
+            continue
+        row = f"Row: {' | '.join(c or '—' for c in cells)}."
+        if buf != lead and len(buf) + len(row) + 1 > MAX_PASSAGE:
+            n += 1
+            out.append(RawPassage(buf, page=page, section=section or f"Table {number}", para=n))
+            buf = lead
+        buf = f"{buf} {row}"
+    if buf != lead:
+        n += 1
+        out.append(RawPassage(buf, page=page, section=section or f"Table {number}", para=n))
+    return out
+
+
+def _pdf_tables(page) -> tuple[list[tuple[list[str], list[list[str]]]], list[tuple[float, float, float, float]]]:
+    """Tables on a page as (header, rows), rebuilt from the page's own words so every number stays exactly as printed.
+
+    PyMuPDF's table finder only locates the table area: its cell text can split or reorder characters ("1188 ," for
+    "1,188"), so it is not used. Within the area, words on one line form a row and a visible horizontal gap starts a new
+    cell. Leading lines without figures form the header (where periods and units are stated). A table that cannot be
+    rebuilt cleanly is left to plain text extraction. Any failure means no tables."""
+    try:
+        found = page.find_tables()
+        words = page.get_text("words", sort=True)
+    except Exception:  # noqa: BLE001 - table detection is best effort; plain text extraction still runs
+        return [], []
+    tables, areas = [], []
+    for t in found.tables:
+        area = tuple(t.bbox)
+        inside = [w for w in words if _inside(w, area)]
+        if not inside:
+            continue
+        lines: list[list] = []
+        for w in sorted(inside, key=lambda w: ((w[1] + w[3]) / 2, w[0])):
+            mid = (w[1] + w[3]) / 2
+            if lines and abs(((lines[-1][0][1] + lines[-1][0][3]) / 2) - mid) <= max(2.0, (w[3] - w[1]) * 0.45):
+                lines[-1].append(w)
+            else:
+                lines.append([w])
+        grid: list[list[str]] = []
+        for ln in lines:
+            ln.sort(key=lambda w: w[0])
+            height = max(w[3] - w[1] for w in ln)
+            cells, cur, prev = [], [ln[0][4]], ln[0]
+            for w in ln[1:]:
+                if w[0] - prev[2] > max(4.0, height * 0.8):  # a visible gap: next cell
+                    cells.append(" ".join(cur))
+                    cur = []
+                cur.append(w[4])
+                prev = w
+            cells.append(" ".join(cur))
+            merged: list[str] = []
+            for c in cells:  # a currency sign printed in its own column belongs to the figure after it
+                if merged and merged[-1] in ("$", "€", "£", "¥"):
+                    merged[-1] = f"{merged[-1]}{c}"
+                else:
+                    merged.append(c)
+            grid.append(merged)
+        numeric = lambda c: bool(re.search(r"\d", c)) and not re.fullmatch(r"(Q[1-4]|H[12]|FY)?\s*'?\d{2,4}\s*(Q[1-4])?", c.strip())  # noqa: E731
+        first_data = next((i for i, r in enumerate(grid) if sum(numeric(c) for c in r[1:]) >= max(1, (len(r) - 1) // 2)), None)
+        if first_data is None or len(grid) - first_data < 2:
+            continue
+        header_lines = grid[:first_data][-3:]
+        body = grid[first_data:]
+        width = max(len(r) for r in body)
+        if width < 2:
+            continue
+        head = header_lines[-1] if header_lines else None
+        if head is not None and len(head) in (width, width - 1):
+            cols = (["Item"] if len(head) == width - 1 else []) + head
+            if len(header_lines) > 1:  # group headings above the column headings (e.g. "Q2 Sales", "YTD Sales")
+                cols[0] = " ".join(" ".join(h) for h in header_lines[:-1]) + (f" / {cols[0]}" if cols[0] != "Item" else "")
+        else:  # headings do not line up with the columns: state them once, as printed
+            cols = [" ".join(" ".join(h) for h in header_lines) or "Item"]
+        tables.append((cols, body))
+        areas.append(area)
+    return tables, areas
+
+
+def _inside(b, area) -> bool:
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return area[0] <= cx <= area[2] and area[1] <= cy <= area[3]
+
+
 def _pdf_date(raw: str | None) -> str:
     m = re.match(r"D:(\d{4})(\d{2})(\d{2})", raw or "")
     return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else ""
@@ -157,17 +252,25 @@ def extract_pdf(data: bytes, filename: str) -> Extracted:
         paras: list[RawPassage] = []
         empty_pages: list[int] = []
         image_only: list[int] = []
+        table_count = 0
         for i, page in enumerate(doc, start=1):
+            tables, areas = _pdf_tables(page)
             blocks = page.get_text("blocks", sort=True)
             page_chars = 0
             for b in blocks:
                 if len(b) >= 7 and b[6] != 0:  # image block
+                    continue
+                if any(_inside(b, a) for a in areas):  # table text is kept with its structure below, not as loose blocks
+                    page_chars += len(clean(b[4]))
                     continue
                 t = clean(b[4])
                 if len(t) < 2:
                     continue
                 page_chars += len(t)
                 paras.append(RawPassage(t, page=i))
+            for header, rows in tables:
+                table_count += 1
+                paras.extend(table_passages(header, rows, table_count, page=i))
             if page_chars < MIN_PAGE_CHARS:
                 empty_pages.append(i)
                 if page.get_images():
@@ -249,6 +352,7 @@ def extract_docx(data: bytes, filename: str) -> Extracted:
         elif tag == "tbl":
             tables += 1
             tbl = Table(child, doc)
+            grid: list[list[str]] = []
             for r in tbl.rows:
                 cells: list[str] = []
                 for c in r.cells:
@@ -256,8 +360,12 @@ def extract_docx(data: bytes, filename: str) -> Extracted:
                     if ct and (not cells or cells[-1] != ct):  # merged cells repeat
                         cells.append(ct)
                 if cells:
-                    n += 1
-                    paras.append(RawPassage(" | ".join(cells), section=section or f"Table {tables}", para=n))
+                    grid.append(cells)
+            if grid:
+                header, body = (grid[0], grid[1:]) if len(grid) > 1 else ([f"Column {i + 1}" for i in range(len(grid[0]))], grid)
+                rows = table_passages(header, body, tables, section=section or f"Table {tables}", para_start=n)
+                n += len(rows)
+                paras.extend(rows)
     first = next((p.text for p in paras), None)
     created = doc.core_properties.created
     result = Extracted("docx", title or (first[:140] if first else PurePath(filename).stem), _merge(paras))
@@ -281,15 +389,33 @@ def _decode_text(data: bytes) -> str:
     raise ExtractionError("Text encoding not recognised (expected UTF-8).")
 
 
+def _markdown_table(lines: list[str]) -> list[list[str]] | None:
+    """A Markdown pipe table (header row, | --- | separator, body rows) as a grid, or None."""
+    if len(lines) < 3 or not all(ln.strip().startswith("|") for ln in lines):
+        return None
+    if not re.match(r"^\s*\|?\s*:?-{3,}", lines[1]):
+        return None
+    split = lambda ln: [c.strip() for c in ln.strip().strip("|").split("|")]  # noqa: E731
+    return [split(lines[0])] + [split(ln) for ln in lines[2:]]
+
+
 def extract_text(data: bytes, filename: str, markdown: bool) -> Extracted:
     raw = _decode_text(data).replace("\r\n", "\n").replace("\r", "\n")
     paras: list[RawPassage] = []
     section: str | None = None
     title: str | None = None
     n = 0
+    tables = 0
     for block in re.split(r"\n\s*\n", raw):
         lines = [ln for ln in block.split("\n") if ln.strip()]
         if not lines:
+            continue
+        grid = _markdown_table(lines) if markdown else None
+        if grid:
+            tables += 1
+            rows = table_passages(grid[0], grid[1:], tables, section=section, para_start=n)
+            n += len(rows)
+            paras.extend(rows)
             continue
         buf: list[str] = []
         for ln in lines:

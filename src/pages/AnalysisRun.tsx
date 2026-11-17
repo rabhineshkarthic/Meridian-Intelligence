@@ -7,6 +7,7 @@ import { documentTerms, rankTerms, type Keyword } from '@/lib/keywords'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { Button } from '@/components/ui/primitives'
+import { WorkflowProgress, WorkflowRecovery } from '@/components/visual/workflow'
 
 // The processing screen follows the run record the backend writes as it works (status + stage), polled with
 // read-only requests. It never starts, repeats or retries an analysis: a reload or a return visit only reads.
@@ -22,7 +23,13 @@ function position(run: RunInfo | null): StepKey {
   if (s.startsWith('Queued')) return 'prepare'
   if (s.startsWith('Counting')) return 'count'
   if (s.startsWith('Synthesising')) return 'analyse'
+  // Staged analysis: "Stage 2 of 3: counting tokens (…)" then "Stage 2 of 3: Competitor benchmarking with …".
+  if (/^Stage \d of \d: counting/.test(s)) return 'count'
+  if (/^Stage \d of \d/.test(s)) return 'analyse'
   if (s.startsWith('Verifying')) return 'verify'
+  // Modular workflow: "Task 3 of 13: Pricing and value positioning"; "Resuming" while a resume is being prepared.
+  if (/^Task \d+ of \d+/.test(s)) return 'analyse'
+  if (s.startsWith('Resuming')) return 'prepare'
   return 'organise'
 }
 
@@ -52,7 +59,11 @@ function steps(run: RunInfo | null, mock: boolean, model: string) {
       : {
           key: 'analyse' as const,
           title: `Cross-source analysis by ${model}`,
-          text: 'Identifying research themes, comparing evidence across documents and flagging possible contradictions. This is a single request, so its internal steps are not reported separately.',
+          text: run?.analysisMode === 'workflow'
+            ? `Small, bounded tasks, one module at a time: market performance, competitors, consumers, pricing, regulation, then cross-source checks, strategy and the executive summary. Each task is counted and checked against your approval before it is sent, and saved as soon as it finishes.${/^Task \d+/.test(run.stage ?? '') ? ` Now: ${run.stage.replace(/^Failed: /, '')}.` : ''}`
+            : run?.promptVersion?.startsWith('staged')
+            ? `Three focused requests: evidence-backed findings, competitor benchmarking, then trends, implications and recommendations. Each is counted and checked against your approved amount before it is sent.${/^Stage \d of \d/.test(run.stage ?? '') ? ` Now: ${run.stage.replace(/^Failed: /, '')}.` : ''}`
+            : 'Identifying research themes, comparing evidence across documents and flagging possible contradictions. This is a single request, so its internal steps are not reported separately.',
         },
     { key: 'verify' as const, title: 'Validating citations', text: 'Checking every quotation against the extracted source text. Quotations that cannot be found are discarded.' },
     { key: 'save' as const, title: 'Saving the completed analysis', text: 'Findings and verified citations are saved together; the brief is prepared from them when you open it.' },
@@ -74,7 +85,8 @@ function useElapsed(fromMs: number | null, toMs: number | null) {
 export default function AnalysisRun() {
   const { runId } = useParams()
   const { launch, activeRun, loading, project } = useWorkspace()
-  if (runId) return <RunView key={runId} runId={runId} />
+  // Remounts when this run becomes active again (a resume) and when it finishes, so the screen follows it without a reload.
+  if (runId) return <RunView key={`${runId}:${activeRun?.id === runId ? 'active' : 'idle'}`} runId={runId} />
   // Request sent, server still preparing the documents (or it refused).
   if (launch) return <LaunchView />
   // After a reload during preparation the run exists by now: follow it.
@@ -212,7 +224,7 @@ function RunView({ runId }: { runId: string }) {
     return { ...s, state }
   })
 
-  if (run.status === 'failed') return <Failed run={run} list={list} elapsed={elapsed} />
+  if (run.status === 'failed') return run.analysisMode === 'workflow' ? <WorkflowFailed run={run} /> : <Failed run={run} list={list} elapsed={elapsed} />
   return (
     <Processing
       title={run.question}
@@ -223,6 +235,7 @@ function RunView({ runId }: { runId: string }) {
       list={list}
       note={error}
       keywords={<PreliminaryKeywords projectId={run.projectId} sourceIds={run.sourceIds} />}
+      extra={run.analysisMode === 'workflow' ? <WorkflowProgress runId={run.id} /> : null}
     />
   )
 }
@@ -312,6 +325,7 @@ function Processing({
   list,
   keywords,
   note,
+  extra,
 }: {
   title: string
   eyebrow: string
@@ -321,6 +335,7 @@ function Processing({
   list: { key: StepKey; title: string; text: string; state: StepState }[]
   keywords: ReactNode
   note?: string | null
+  extra?: ReactNode
 }) {
   return (
     <div className="min-h-full bg-canvas" data-run-screen="processing">
@@ -358,6 +373,7 @@ function Processing({
             Reloading only reads the status; it never sends the request again.
           </p>
           {note && <p className="mt-2 text-xs text-[#8A5D0A]">{note}</p>}
+          {extra}
         </section>
         <aside>{keywords}</aside>
       </div>
@@ -474,6 +490,32 @@ function chargeText(run: RunInfo): { tone: 'none' | 'known' | 'unknown'; text: s
       text: `Charge unconfirmed. Anthropic returned no usage data, so MarketRadar cannot tell whether anything was billed. Until it is checked, the approved maximum of ${usd(b.reservedUsd)} is counted against the team and overall budgets as a precaution; this is not a confirmed charge.`,
     }
   return { tone: 'unknown', text: `The approved maximum of ${usd(b.reservedUsd)} is still reserved while MarketRadar settles this run.` }
+}
+
+/** A workflow run in which no task produced a verified result. Its task record is kept, so it is recoverable here. */
+function WorkflowFailed({ run }: { run: RunInfo }) {
+  return (
+    <Frame eyebrow={`${run.label} · ${run.modelLabel} · modular workflow`} title="No verified result yet: this analysis can be resumed" tone="error">
+      <ErrorBox>
+        <span data-failure-kind={run.errorKind ?? 'unknown'}>No task produced a verified finding, so there is nothing to show in the dossier yet.</span>
+        <p className="mt-1.5 text-[12.5px] text-ink-600">Details: {run.error ?? 'no message was recorded.'}</p>
+      </ErrorBox>
+      <dl className="mt-4 grid gap-3 text-[13px] sm:grid-cols-[150px_minmax(0,1fr)]">
+        <dt className="font-medium text-ink-900">Cost</dt>
+        <dd className="text-ink-700" data-charge={run.billing?.status ?? 'none'}>
+          {run.billing
+            ? <>Recorded ≈ <span className="tnum font-semibold">${run.billing.amountUsd.toFixed(4)}</span> for this analysis so far: requests Anthropic rejected before processing cost nothing; a request whose billing is uncertain (timeout or dropped connection) is counted at its maximum. Calculated at list prices; Anthropic&rsquo;s invoice is authoritative.</>
+            : 'No spending was recorded.'}
+        </dd>
+        <dt className="font-medium text-ink-900">Your work</dt>
+        <dd className="text-ink-700">Every task&rsquo;s status is saved below. Resume re-sends only unfinished tasks under a new approval; nothing is retried automatically.</dd>
+      </dl>
+      <div className="mt-5">
+        <WorkflowRecovery runId={run.id} />
+      </div>
+      <Recovery />
+    </Frame>
+  )
 }
 
 function Failed({ run, list, elapsed }: { run: RunInfo; list: { key: StepKey; title: string; text: string; state: StepState }[]; elapsed: string | null }) {
@@ -611,8 +653,12 @@ function Ready({ run }: { run: RunInfo }) {
               {run.isMock ? 'Mock provider' : run.modelLabel} · {new Date(run.completedAt ?? run.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
             </span>
           </div>
-          <h1 className="mt-4 font-serif text-[30px] font-semibold leading-tight tracking-[-0.01em] sm:text-[36px]">Your analysis is ready.</h1>
-          <p className="mt-2 max-w-[640px] text-[15px] leading-relaxed text-navy-300">Your source evidence has been analyzed and your intelligence brief is ready to review.</p>
+          <h1 className="mt-4 font-serif text-[30px] font-semibold leading-tight tracking-[-0.01em] sm:text-[36px]">{run.outcome === 'incomplete' ? 'Your analysis is saved, but incomplete.' : 'Your analysis is ready for analyst review.'}</h1>
+          <p className="mt-2 max-w-[640px] text-[15px] leading-relaxed text-navy-300" data-ready-outcome={run.outcome ?? 'n/a'}>
+            {run.outcome === 'incomplete'
+              ? `${run.stage.replace(/^Incomplete: /, 'Not completed: ')}. Every verified result is saved; resume the unfinished tasks from the Command Center.`
+              : 'Your source evidence has been analyzed and your intelligence brief is ready to review.'}
+          </p>
           {run.isMock && <p className="mt-3 inline-block rounded border border-[#F0DDB4]/40 px-2 py-1 text-xs text-[#F0DDB4]">Mock run: placeholder output for software testing, not AI analysis.</p>}
         </div>
         <div className="h-[3px] bg-accent-400" aria-hidden />
@@ -629,6 +675,14 @@ function Ready({ run }: { run: RunInfo }) {
             </div>
           ))}
         </dl>
+
+        {run.outcome === 'incomplete' && (
+          <section className="rounded-lg border border-[#F0DDB4] bg-white px-5 py-4 shadow-panel" data-ready-recovery>
+            <h2 className="text-sm font-semibold text-ink-900">Unfinished modules</h2>
+            <p className="mb-3 mt-0.5 text-[12px] text-ink-500">Verified results are saved. Resume re-sends only the unfinished tasks; completed tasks are not charged again.</p>
+            <WorkflowRecovery runId={run.id} />
+          </section>
+        )}
 
         {cov?.mode === 'focused' && (
           <p className="rounded-lg border border-line border-l-[3px] border-l-accent-500 bg-white px-4 py-3 text-[13px] leading-relaxed text-ink-700 shadow-panel" data-ready-focused>

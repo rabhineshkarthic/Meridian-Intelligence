@@ -135,6 +135,28 @@ def test_code_only_works_in_the_browser_that_opened_the_link(otp):
     assert owner.post("/api/auth/verify", json={"code": code}).status_code == 200
 
 
+def test_reopening_the_link_in_the_same_browser_keeps_the_emailed_code(otp):
+    c = client()
+    open_link(c, otp["codes"]["alice"])
+    c.post("/api/auth/send-code")
+    code = otp["sent"][-1]["code"]
+    pending = c.cookies.get("meridian_signin")
+    assert open_link(c, otp["codes"]["alice"]).status_code == 303  # e.g. back from the email app
+    assert c.cookies.get("meridian_signin") == pending and len(otp["sent"]) == 1
+    with _db() as d:
+        assert d.execute("SELECT COUNT(*) FROM login_challenges").fetchone()[0] == 1
+    # Another member's link in the same browser starts a separate sign-in; Alice's code does not open Bob's account.
+    open_link(c, otp["codes"]["bob"])
+    assert c.cookies.get("meridian_signin") != pending
+    assert c.post("/api/auth/verify", json={"code": code}).status_code == 410
+    # A forged or stale pending cookie is never reused.
+    other = client()
+    other.cookies.set("meridian_signin", "forged")
+    issued = open_link(other, otp["codes"]["alice"]).cookies.get("meridian_signin")
+    assert issued and issued not in ("forged", pending)
+    assert other.post("/api/auth/verify", json={"code": code}).status_code == 410
+
+
 def test_wrong_codes_limited_then_code_withdrawn(otp):
     c = client()
     open_link(c, otp["codes"]["alice"])

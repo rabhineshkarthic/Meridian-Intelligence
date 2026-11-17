@@ -9,6 +9,9 @@ import { useWorkspace } from '@/state/workspace'
 import type { Selection } from '@/components/inspector/Inspector'
 import { CategoryTag } from '@/components/shared/intel'
 import { PassageRef, agreementOf, sourcesByStance, type Agreement } from '@/components/shared/research'
+import { FigureFlag, ScopeBadge } from './quality'
+import { EvidenceQuality } from './workflow'
+import { TrustBadges } from '@/components/shared/trust'
 import { AGREEMENT_ORDER, REVIEW_ORDER, agreementShort, agreementTally, reviewLabel, type ThemeCount } from '@/lib/visual'
 
 export const HATCH = 'repeating-linear-gradient(135deg, #E4E7EC 0 3px, #FFFFFF 3px 6px)'
@@ -259,8 +262,12 @@ export function InsightCard({ finding: f, analysed, onSelect, rank, active }: { 
         </div>
         <h3 className="mt-2 text-[14.5px] font-semibold leading-snug tracking-[-0.005em] text-ink-900">{f.title}</h3>
         <p className={cn('mt-1 text-[12.5px] leading-relaxed text-ink-600', !open && 'line-clamp-1')}>{f.statement}</p>
+        <FigureFlag finding={f} />
+        <EvidenceQuality finding={f} />
+        <TrustBadges finding={f} className="mt-1.5" />
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 pt-3">
           <SupportPips finding={f} analysed={analysed} />
+          <ScopeBadge scope={f.evidenceScope} nonUsContext={f.nonUsContext} />
           <span className="ml-auto">
             <ReviewChip status={st} findingId={f.id} />
           </span>

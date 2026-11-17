@@ -57,6 +57,8 @@ class PromptDocument:
     date: str
     publisher: str
     passages: list[PromptPassage]
+    # Geographic scope from the analyst-set region (US, Global, Company-wide, Other country). Staged analysis only.
+    scope: str = ""
 
 
 def escape(text: str) -> str:
@@ -94,6 +96,8 @@ def render_documents(docs: list[PromptDocument]) -> str:
         attrs.append(f'date="{escape_attr(d.date or "not stated")}"')
         if d.publisher:
             attrs.append(f'publisher="{escape_attr(d.publisher)}"')
+        if d.scope:
+            attrs.append(f'scope="{escape_attr(d.scope)}"')
         parts.append(f"<document {' '.join(attrs)}>")
         for p in d.passages:
             if p.id in dups:
