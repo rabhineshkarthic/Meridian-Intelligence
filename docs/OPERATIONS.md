@@ -53,6 +53,11 @@ The team app runs `python -m app.demo_gateway --mode friends --port 8788` from `
 - **Project picker update (17 Nov 2026, git e65dd2d, bundle `dist-team-20261117c`):** to return to the previous release interface, restart the
   release app as above with `MERIDIAN_FRIENDS_DIST="$PWD/dist-team-20261117b"` (git 3a2cb0b). No data change is involved; the pre-deploy backup is
   `backups/auto/marketradar-20261117T155830Z` (with `team-fingerprint.json`).
+- **Consolidated workspaces (17 Nov 2026, git 6b5ee01, bundle `dist-team-20261117d`):** Combine Analyses can combine analyses saved in separate
+  projects ("Combine analyses from matching projects"). A workspace project receives copies of their documents (once per SHA-256) and links the
+  analyses (table `workspace_links`; the originals are never changed). Starbucks workspace: SBT-07 `p_656d1ca958` (5 linked analyses, 18 documents),
+  created after backup `backups/auto/marketradar-20261117T164437Z`. Rollback of the interface: restart with `dist-team-20261117c`; the workspace can
+  be removed with Delete Project (administrator) without touching the five original projects.
 - **Full rollback (data too):** additionally restore `team.sqlite3` from the pre-cutover backup folder noted in the deployment report.
 
 ## Backups
