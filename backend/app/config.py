@@ -252,7 +252,9 @@ def load_settings() -> Settings:
         analysis_mode="single" if demo or (friends and not _bool("MERIDIAN_TEAM_WORKFLOW", False)) else "workflow" if friends else
         (m if (m := os.environ.get("MERIDIAN_ANALYSIS_MODE", "").strip().lower()) in ("staged", "workflow") else "single"),
         team_workflow=friends and _bool("MERIDIAN_TEAM_WORKFLOW", False),
-        analyses_per_user=max(0, _int("MERIDIAN_FRIENDS_ANALYSES_PER_USER", 5)),
+        # 0 = no limit on the number of analyses (the default): spending is bounded by the per-analysis cap, the shared team
+        # budget and the overall safeguard. A positive value restores a per-member count.
+        analyses_per_user=max(0, _int("MERIDIAN_FRIENDS_ANALYSES_PER_USER", 0)),
         max_projects_per_user=max(1, _int("MERIDIAN_FRIENDS_MAX_PROJECTS", 10)),
         # Team workspace: one shared storage quota for all members' documents; otherwise per member.
         max_storage_mb_per_user=max(1, _int("MERIDIAN_FRIENDS_MAX_STORAGE_MB", 1000 if _bool("MERIDIAN_TEAM_WORKSPACE", True) else 100)),

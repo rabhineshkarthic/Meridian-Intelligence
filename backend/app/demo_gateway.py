@@ -165,7 +165,7 @@ def main() -> None:
                 raise SystemExit("Refusing to start: unencrypted SMTP to a remote server.")
             print(f"Email sign-in: codes sent from {s.mail_from} via {s.smtp_host}; sessions end after {s.session_idle_hours} h idle, "
                   f"{s.session_max_hours} h at most")
-        label = (f"invite-only friends app ({s.analyses_per_user} analyses per person, ${s.shared_budget_usd:.2f} shared budget, "
+        label = (f"invite-only friends app ({f'{s.analyses_per_user} analyses per person' if s.analyses_per_user else 'no limit on the number of analyses'}, ${s.shared_budget_usd:.2f} shared budget, "
                  f"${s.max_cost_per_analysis_usd:.2f} per analysis)")
     gateway = create_gateway(api_app, Path(a.dist))
     print(f"MarketRadar {label} on http://127.0.0.1:{port}")

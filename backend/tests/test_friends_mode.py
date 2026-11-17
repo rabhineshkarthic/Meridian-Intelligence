@@ -59,6 +59,8 @@ def env(tmp_path, monkeypatch, fake):
     monkeypatch.setenv("MERIDIAN_PEER_LEDGER", str(owner))
     for k in ("MERIDIAN_FRIENDS_BUDGET_USD", "MERIDIAN_FRIENDS_ANALYSES_PER_USER", "MERIDIAN_FRIENDS_MAX_COST_PER_ANALYSIS_USD"):
         monkeypatch.delenv(k, raising=False)
+    # These tests exercise the optional per-member count (off by default); test_no_count_limit_by_default covers the default.
+    monkeypatch.setenv("MERIDIAN_FRIENDS_ANALYSES_PER_USER", "5")
     from app import auth, config
 
     config.reload_settings()
@@ -232,6 +234,33 @@ def test_workflow_counter_cache_and_sixth_request_denied(env):
     bpid, bids = new_project(b)
     assert run_ok(b, bpid, bids)["status"] == "completed"
     assert allowance(b)["remaining"] == 4 and allowance(a)["remaining"] == 0
+
+
+def test_no_count_limit_by_default_but_every_spending_limit_still_applies(env, monkeypatch):
+    """Meridian Intelligence: no lifetime count of analyses per member. Usage history is still recorded, and the shared
+    budget, the per-analysis cap and the overall safeguard still refuse spending that does not fit."""
+    from app import config, db
+
+    monkeypatch.delenv("MERIDIAN_FRIENDS_ANALYSES_PER_USER")
+    config.reload_settings()
+    assert config.settings.analyses_per_user == 0
+    a, b = login(env["codes"]["alice"]), login(env["codes"]["bob"])
+    assert allowance(a)["unlimited"] is True and allowance(a)["remaining"] is None and allowance(a)["limit"] is None
+    pid, ids = new_project(a)
+    for i in range(7):  # beyond the former five
+        assert run_ok(a, pid, ids, force=i > 0)["status"] == "completed"
+    al = allowance(a)
+    assert al["consumed"] == 7 and al["unlimited"] is True and len(al["history"]) == 7 and al["spentUsd"] > 0
+    assert env["fake"].counts["messages"] == 7
+    bpid, bids = new_project(b)
+    assert run_ok(b, bpid, bids)["status"] == "completed" and allowance(b)["consumed"] == 1
+    with db.connect() as conn:  # the shared budget almost spent: refused, nothing sent, nothing counted
+        conn.execute("INSERT INTO spend_ledger (id, model, status, reserved_usd, amount_usd, created_at, updated_at, user_id) VALUES ('sp_prev','claude-haiku-5-5','recorded',0.995,0.995,'t','t','u_other')")
+    r = start(a, pid, ids, force=True)
+    assert r.status_code == 402 and "shared" in r.json()["detail"]
+    assert env["fake"].counts["messages"] == 8 and allowance(a)["consumed"] == 7
+    r = a.post(f"/api/projects/{pid}/analysis", json={"question": QUESTION, "sourceIds": ids, "confirmedMaxCostUsd": 0.34, "force": True})
+    assert r.status_code == 422
 
 
 def test_concurrent_requests_cannot_exceed_the_allowance(env):

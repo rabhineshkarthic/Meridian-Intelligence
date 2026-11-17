@@ -358,7 +358,7 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         "evidenceGaps": a.get("evidenceGaps", []),
         "aiLimitations": a.get("aiLimitations", ""),
         "priorityFindings": a.get("priorityFindings", []),
-        "workflow": _workflow_view(a.get("workflow")),
+        "workflow": _workflow_view(a.get("workflow"), run),
         # Notes MarketRadar recorded on a workflow run (for example a local re-check under corrected rules), newest first,
         # each marked current or resolved (written before later work on the run).
         "systemNotes": trust.classify_notes(conn, run, (db.loads(run.get("raw_output"), {}) or {}).get("notes", []))
@@ -400,11 +400,14 @@ ROLE_LABELS = {"Automaker": "Direct competitor", "Competitor": "Direct competito
                "Partner": "Partner", "Other": "Other company", "Not stated": "Role not stated"}
 
 
-def _workflow_view(wf: dict | None) -> dict | None:
-    """Module labels as currently worded (saved runs keep their original wording in the database)."""
+def _workflow_view(wf: dict | None, run: dict | None = None) -> dict | None:
+    """Module labels as currently worded (saved runs keep their original wording in the database), and the analysis scope:
+    the focus areas selected and those not assessed (None for analyses made before focus areas existed)."""
     if not wf:
         return wf
-    return {**wf, "modules": [{**m, "statusLabel": trust.MODULE_STATUS_LABELS.get(m["status"], m.get("statusLabel", ""))} for m in wf.get("modules", [])]}
+    plan = ((db.loads(run.get("raw_output"), {}) or {}).get("plan") or {}) if run else {}
+    return {**wf, "modules": [{**m, "statusLabel": trust.MODULE_STATUS_LABELS.get(m["status"], m.get("statusLabel", ""))} for m in wf.get("modules", [])],
+            "scope": plan.get("focus"), "synthesis": plan.get("synthesis")}
 
 
 def _supporting_scopes(ev: list[dict], evidence: dict, passage_text: dict, scope_by_source: dict) -> list:

@@ -47,8 +47,8 @@ def validate_config(s: config.Settings | None = None) -> dict:
             warnings.append("MERIDIAN_COOKIE_SECURE is off: acceptable only on 127.0.0.1 staging, never behind the public tunnel.")
         if s.email_otp and not (s.smtp_host and s.mail_from):
             errors.append("Email sign-in is on but SMTP is not configured.")
-        if s.team_workflow and s.analyses_per_user > 20:
-            warnings.append("More than 20 analyses per member with the modular workflow: check the shared budget.")
+        if s.team_workflow and s.analyses_per_user > 1000:
+            warnings.append(f"{s.analyses_per_user} analyses per member with the modular workflow: check the shared budget.")
         if s.data_dir == config.DEFAULT_DATA_DIR.resolve():
             errors.append("The team app must not use backend/data.")
     if s.max_sources_per_project > 25:

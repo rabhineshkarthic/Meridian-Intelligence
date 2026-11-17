@@ -158,10 +158,10 @@ def remaining_pools(conn) -> dict:
 
 def allowance_counts(conn, user_id: str) -> dict:
     rows = dict(conn.execute("SELECT status, COUNT(*) FROM analysis_allowance WHERE user_id=? GROUP BY status", (user_id,)).fetchall())
-    limit = config.settings.analyses_per_user
+    limit = config.settings.analyses_per_user or None  # None: no limit on the number of analyses
     used = rows.get("consumed", 0) + rows.get("reserved", 0)
     return {"limit": limit, "consumed": rows.get("consumed", 0), "inProgress": rows.get("reserved", 0),
-            "refunded": rows.get("refunded", 0), "remaining": max(limit - used, 0)}
+            "refunded": rows.get("refunded", 0), "remaining": max(limit - used, 0) if limit else None, "unlimited": limit is None}
 
 
 def reserve(run_id: str, project_id: str | None, model: str, amount: float, long_context: bool, user_id: str | None = None,
@@ -197,7 +197,7 @@ def reserve(run_id: str, project_id: str | None, model: str, amount: float, long
                     f"Refused: this analysis could cost up to ${amount:.4f}, but only ${max(shared_left, 0):.4f} of the shared "
                     f"${s.shared_budget_usd:.2f} demo budget remains. No request was sent.",
                 )
-            if allowance and allowance_counts(conn, user_id)["remaining"] <= 0:
+            if allowance and s.analyses_per_user and allowance_counts(conn, user_id)["remaining"] <= 0:
                 raise BudgetError(429, f"You have used all {s.analyses_per_user} of your AI analyses. Opening and reviewing existing analyses stays free.")
         now = db.now_iso()
         if s.friends_mode:

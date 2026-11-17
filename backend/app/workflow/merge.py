@@ -123,17 +123,6 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
     analysis, evidence, report = validate(output, docs, keep_keys=True, keep_scope_differences=True)
     report["dropped"] = skipped + report["dropped"]
 
-    from app.staged import link_recommendations  # same linking rule as the staged analysis
-
-    details, dropped_recs = link_recommendations(recs, {f["id"]: f["id"] for f in analysis["findings"]})
-    fids = {f["id"] for f in analysis["findings"]}
-    linked = [r for r in recs if any(k in fids for k in r["findingKeys"])]
-    for d, r in zip(details, linked):  # the structured fields of the same recommendation, in the same order
-        d.update({k: r[k] for k in ("owner", "validate", "implementation", "risks")})
-        d["cellKeys"] = r["cellKeys"]
-    analysis["recommendationDetails"] = details
-    analysis["recommendations"] = [f"{d['title']}. {d['text']}".strip() for d in details]
-    report["dropped"] += dropped_recs
 
     # Finding extras: module, period, independence, figure check, related claims.
     passage_text = {p.id: p.text for d in docs for p in d.passages}
@@ -184,10 +173,20 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
         report["citations"][k] = report["citations"].get(k, 0) + prof_report["counts"].get(k, 0)
     report["citations"]["valid"] = len(evidence)
     report["citations"]["rejected"] = len(report["rejected"])
-    # Recommendation links to benchmark cells, kept only when the cell exists.
+    # Recommendations keep only links to verified findings and to existing benchmark cells; one with neither is dropped and
+    # reported (a competitor-focused analysis may rest on the like-for-like benchmark alone).
     cell_set = {c["id"] for g in bench["groups"] for c in g["cells"]}
-    for d in analysis["recommendationDetails"]:
-        d["cellIds"] = [k for k in d.pop("cellKeys", []) if k in cell_set]
+    fids = {f["id"] for f in analysis["findings"]}
+    details = []
+    for r in recs:
+        ids, cells = [k for k in r["findingKeys"] if k in fids], [k for k in r["cellKeys"] if k in cell_set]
+        if not ids and not cells:
+            report["dropped"].append({"kind": "recommendation", "title": r["title"], "reason": "not linked to any finding"})
+            continue
+        details.append({"id": f"R{len(details) + 1}", "title": r["title"], "text": r["text"], "priority": r["priority"], "horizon": r["horizon"],
+                        "findingIds": ids, **{k: r[k] for k in ("owner", "validate", "implementation", "risks")}, "cellIds": cells})
+    analysis["recommendationDetails"] = details
+    analysis["recommendations"] = [f"{d['title']}. {d['text']}".strip() for d in details]
     # Legacy comparison cells (Compare views): one column per like-for-like group with a favourable direction.
     analysis["dimensions"] = [g["label"] for g in bench["groups"] if g["direction"] != "neither"]
     analysis["cells"] = [{"competitorId": c["competitorId"], "dimension": g["label"], "position": c["position"], "label": c["display"],

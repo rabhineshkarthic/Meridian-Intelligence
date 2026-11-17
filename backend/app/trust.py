@@ -22,6 +22,7 @@ from app.workflow import checks as C
 MODULE_STATUS_LABELS = {
     "verified": "Completed · citations matched", "limited": "Completed with limitations", "incomplete": "Incomplete · resumable",
     "insufficient": "Insufficient evidence", "failed": "Failed", "not_started": "Not started", "not_applicable": "Not applicable",
+    "not_selected": "Not assessed (not selected)",
 }
 
 # ── Corrections ───────────────────────────────────────────────────────────────

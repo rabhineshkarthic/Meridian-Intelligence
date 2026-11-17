@@ -275,7 +275,8 @@ class Model:
         return {"evidence_gaps": ["Long-run demand beyond 2026"], "records": recs}
 
     def _strategy(self, xml, task):
-        ids = re.findall(r"- (F\d+) \[", html.unescape(xml))
+        # Finding keys, or (a competitor-only analysis has no findings) benchmark cell IDs, as the contract allows.
+        ids = re.findall(r"- (F\d+) \[", html.unescape(xml)) or re.findall(r"- (M\d+\.\d+):", html.unescape(xml))
         R = lambda **k: {"key": "", "title": "", "text": "", "detail": "", "extra": "", "tags": [], "links": [], "cites": [], **k}  # noqa: E731
         return {"records": [
             R(kind="implication", key="I1", title="Price pressure", text="Meaning.", tags=["type=threat", "area=Pricing", "horizon=Near term"], links=ids[:2]),

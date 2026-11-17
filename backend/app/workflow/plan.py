@@ -79,7 +79,7 @@ MODULES: list[Module] = [
            vocab="strategy strategic plan plans priority priorities growth invest investment investments expansion opportunity opportunities "
                  "threat threats strength strengths weakness weaknesses initiative initiatives transformation turnaround margin performance "
                  "outlook guidance target targets reinvention restructuring partnership partnerships",
-           focus="the strategic position the documents report: performance drivers, strengths, weaknesses, opportunities, threats, "
+           focus="strategic position as the documents report it: performance drivers, strengths, weaknesses, opportunities, threats, "
                  "investments and business choices",
            category="Strategy"),
     Module("crosssource", "Cross-source agreements, contradictions and evidence gaps", core=True),
@@ -108,6 +108,9 @@ FOCUS_OVERRIDES: dict[str, dict] = {
         focus="risks: regulatory, financial, operational, strategic and market risks, uncertainties and threats, and external factors (policy, "
               "technology, supply chain, infrastructure, macroeconomics) affecting the market",
         category="Risk"),
+    # Strategy without an evidence area: the scan looks for strategic evidence in the broad business vocabulary of every
+    # area (performance, customers, prices, competition, risks), within one task's passage budget.
+    "strategyscan": dict(vocab=" ".join(BY_KEY[k].vocab for k in ("strategyscan", "market", "competitors", "consumers", "pricing", "regulation"))),
 }
 
 
