@@ -64,7 +64,7 @@ def eligibility(r: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def candidates(project_id: str) -> dict:
+def candidates(project_id: str, qualified: bool = False) -> dict:
     """Every analysis of the project (and, in a consolidated workspace, every linked analysis of another project), whether it
     can be combined, and why not. Free and read-only."""
     with db.connect() as conn:
@@ -74,7 +74,7 @@ def candidates(project_id: str) -> dict:
         runs = [dict(r) for r in conn.execute(f"SELECT * FROM runs WHERE project_id=? OR id IN ({','.join('?' * len(linked))}) ORDER BY project_id=?, completed_at, seq",
                                               (project_id, *linked, project_id))]
         projects = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, code FROM projects")}
-        labels = {r["id"]: W.run_label(conn, r, project_id) for r in runs}
+        labels = {r["id"]: W.run_label(conn, r, None if qualified else project_id) for r in runs}
     out = []
     for r in runs:
         a = db.loads(r.get("analysis"), {}) or {}

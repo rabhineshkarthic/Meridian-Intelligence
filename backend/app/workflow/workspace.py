@@ -66,7 +66,11 @@ def run_label(conn, run: dict, project_id: str | None = None) -> str:
     if project_id and run["project_id"] == project_id:
         return f"R{run['seq']}"
     code = conn.execute("SELECT code FROM projects WHERE id=?", (run["project_id"],)).fetchone()
-    return f"{code[0] if code else run['project_id']} R{run['seq']}"
+    if not code:
+        return f"{run['project_id']} R{run['seq']}"
+    if conn.execute("SELECT COUNT(*) FROM projects WHERE code=?", (code[0],)).fetchone()[0] > 1:  # a repeated code: add the ID's end
+        return f"{code[0]} (…{run['project_id'][-4:]}) R{run['seq']}"
+    return f"{code[0]} R{run['seq']}"
 
 
 def matching(project_id: str, user_id: str | None) -> dict:
@@ -87,7 +91,7 @@ def matching(project_id: str, user_id: str | None) -> dict:
         if r["id"] in spaces:
             continue
         out.append({"projectId": r["id"], "name": r["name"], "code": r["code"], "createdAt": r["created_at"], "createdBy": r["owner"],
-                    "analyses": [{**x, "label": f"{r['code']} {x['label']}"} for x in synthesis.candidates(r["id"])["analyses"]]})
+                    "analyses": synthesis.candidates(r["id"], qualified=True)["analyses"]})
     return {"name": base_name(p["name"]), "subject": subject(p["name"]), "projects": out,
             "workspaces": [{"projectId": r["id"], "name": r["name"], "code": r["code"], "createdAt": r["created_at"]} for r in same if r["id"] in spaces]}
 
