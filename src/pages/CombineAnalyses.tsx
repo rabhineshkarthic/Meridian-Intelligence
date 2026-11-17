@@ -248,6 +248,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             allowCreate={false}
             disabled={!!activeRun}
             placeholder="Search projects by name, code or ID"
+            selectedNote="Selected project · the Grand Synthesis is saved here"
             value={isLive ? { kind: 'existing', id: project.id } : null}
             onChange={(c) => c?.kind === 'existing' && setProjectId(c.id)}
           />

@@ -26,12 +26,14 @@ export function ProjectPicker({
   allowCreate = true,
   disabled,
   placeholder = 'Search projects or type a new name',
+  selectedNote = 'Existing project · new analyses are saved here',
 }: {
   value: ProjectChoice | null
   onChange: (c: ProjectChoice | null) => void
   allowCreate?: boolean
   disabled?: boolean
   placeholder?: string
+  selectedNote?: string
 }) {
   const { projects: all } = useWorkspace()
   const projects = useMemo(() => all.filter((p) => p.mode === 'live'), [all])
@@ -100,7 +102,7 @@ export function ProjectPicker({
               } else if (e.key === 'ArrowUp') setActive((a) => Math.max(a - 1, 0))
               else if (open && options) pick(active)
             }}
-            className="h-10 min-w-0 flex-1 bg-transparent text-[16px] text-ink-900 placeholder:text-ink-400 focus:outline-none disabled:cursor-not-allowed sm:text-sm"
+            className="h-10 min-w-0 flex-1 border-0 bg-transparent p-0 text-[16px] text-ink-900 shadow-none outline-none ring-0 placeholder:text-ink-400 focus:outline-none focus:ring-0 disabled:cursor-not-allowed sm:text-sm"
           />
           <ChevronDown className="size-4 shrink-0 text-ink-400" />
         </div>
@@ -127,7 +129,7 @@ export function ProjectPicker({
                   <FolderOpen className="mt-0.5 size-4 shrink-0 text-navy-500" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-ink-900">{p.name}</span>
-                    <ProjectFacts p={p} />
+                    <ProjectFacts p={p} withId={dup} />
                     {dup && <span className="mt-0.5 block text-[11px] text-[#8A5D0A]">Another project has the same name: check the code and date.</span>}
                   </span>
                   {value?.kind === 'existing' && value.id === p.id && <Check className="mt-1 size-3.5 text-accent-600" />}
@@ -158,7 +160,7 @@ export function ProjectPicker({
 
       {selected && (
         <div className="rounded-lg border border-accent-300 bg-accent-50/50 px-3 py-2" data-project-selected={selected.id}>
-          <div className="text-[10.5px] font-semibold uppercase tracking-wide text-accent-700">Existing project · new analyses are saved here</div>
+          <div className="text-[10.5px] font-semibold uppercase tracking-wide text-accent-700">{selectedNote}</div>
           <div className="mt-0.5 text-sm font-semibold text-navy-900">{selected.name}</div>
           <ProjectFacts p={selected} withId />
           {(names.get(nameKey(selected.name)) ?? 0) > 1 && (
@@ -196,7 +198,7 @@ function ProjectFacts({ p, withId }: { p: ProjectEntry; withId?: boolean }) {
   return (
     <span className="block text-[11px] text-ink-500">
       <span className="font-mono">{p.code}</span>
-      {p.createdAt && ` · created ${shortDate(p.createdAt)}`}
+      {p.createdAt && ` · created ${shortDate(p.createdAt)}, ${new Date(p.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`}
       {p.createdBy && ` · by ${p.createdBy}`}
       {` · ${p.analyses ?? 0} ${p.analyses === 1 ? 'analysis' : 'analyses'} · ${p.sourceCount} documents`}
       {withId && <span className="font-mono"> · ID {p.id}</span>}
