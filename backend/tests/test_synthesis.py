@@ -217,3 +217,20 @@ def test_failed_synthesis_step_resumes_without_touching_imports_or_completed_ste
     done = finish(client, r["id"])
     assert done["outcome"] == "complete"
     assert set(c["kind"] for c in m.calls[before:]) <= {"strategy", "executive"}
+
+
+def test_deleting_a_project_removes_its_analyses_but_keeps_spending_records(wf):
+    from app import db
+
+    client, make = wf
+    m, pid, ids, runs = setup(client, make, areas=(["consumer"], ["pricing"]))
+    r, _ = synth(client, pid, [x["id"] for x in runs])
+    with db.connect() as conn:
+        spent = conn.execute("SELECT COUNT(*), SUM(amount_usd) FROM spend_ledger").fetchone()
+    assert client.delete(f"/api/projects/{pid}").status_code == 204
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs WHERE project_id=?", (pid,)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM run_tasks WHERE run_id=?", (r["id"],)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM synthesis_sources WHERE run_id=?", (r["id"],)).fetchone()[0] == 0
+        assert tuple(conn.execute("SELECT COUNT(*), SUM(amount_usd) FROM spend_ledger").fetchone()) == tuple(spent)  # the budget still counts it
+    assert client.get(f"/api/projects/{pid}").status_code == 404

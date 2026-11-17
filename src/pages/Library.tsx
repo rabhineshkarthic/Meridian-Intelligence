@@ -1,9 +1,10 @@
-import { ArrowRight, BookMarked, CircleAlert, FolderOpen, Library as LibraryIcon, Loader2, Lock, Plus, Search, X } from 'lucide-react'
+import { ArrowRight, BookMarked, CircleAlert, FolderOpen, Library as LibraryIcon, Loader2, Lock, Plus, Search, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/state/workspace'
 import { useLibrary, type Dossier } from '@/state/library'
+import { useAuth } from '@/components/layout/AuthGate'
 
 type Filter = 'all' | 'completed' | 'other'
 
@@ -118,6 +119,7 @@ export default function Library() {
               <FolderButton key={f.id} active={folder === f.id} onClick={() => setFolder(f.id)} label={f.name} code={f.code} n={f.n} />
             ))}
           </div>
+          <ManageProjects onDeleted={(id) => folder === id && setFolder(null)} />
           {projectsWithoutRuns.length > 0 && !folder && (
             <div className="mt-5 hidden lg:block">
               <div className="eyebrow mb-2 text-paper-ink">Awaiting analysis</div>
@@ -178,6 +180,69 @@ function Notice({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2 rounded-lg border border-[#F0DDB4] bg-[#FBF3E3] px-4 py-3 text-sm text-[#8A5D0A]">
       <CircleAlert className="mt-0.5 size-4 shrink-0" /> {children}
+    </div>
+  )
+}
+
+/** Administrators only: delete a whole project (documents, analyses, reviews) for the whole team, after typing its name. An
+ *  archive copy is kept on the server; spending already recorded stays counted against the budgets. */
+function ManageProjects({ onDeleted }: { onDeleted: (id: string) => void }) {
+  const { projects, deleteProject, backend } = useWorkspace()
+  const { auth } = useAuth()
+  const [target, setTarget] = useState<{ id: string; name: string } | null>(null)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const live = projects.filter((p) => p.mode === 'live')
+  const admin = auth.mode !== 'friends' || !!auth.user?.isAdmin
+  if (!admin || backend.config?.demoMode || live.length === 0) return null
+  const remove = async () => {
+    if (!target) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteProject(target.id)
+      onDeleted(target.id)
+      setTarget(null)
+      setTyped('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mt-5" data-manage-projects>
+      <div className="eyebrow mb-2 text-paper-ink">Manage projects</div>
+      <ul className="space-y-0.5">
+        {live.map((p) => (
+          <li key={p.id} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-ink-700 hover:bg-paper-deep">
+            <span className="min-w-0 flex-1 truncate" title={p.name}>{p.name}</span>
+            <button className="shrink-0 rounded p-1 text-ink-400 hover:bg-[#FCEEEE] hover:text-signal-rose" aria-label={`Delete ${p.name}`} data-delete-project={p.id}
+              onClick={() => { setTarget({ id: p.id, name: p.name }); setTyped(''); setError(null) }}>
+              <Trash2 className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {target && (
+        <div className="mt-2 space-y-2 rounded-md border border-[#F3C9C9] bg-[#FCEEEE] p-3 text-xs leading-relaxed text-ink-700" role="dialog" aria-label="Delete project">
+          <div className="font-semibold text-signal-rose">Delete “{target.name}” for the whole team?</div>
+          <p>Its documents, analyses, Grand Syntheses and reviews are removed for every member. An archive copy is kept on the server. Spending already recorded stays counted against the budgets.</p>
+          <label className="block">
+            Type the project name to confirm
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} className="mt-1 h-8 w-full rounded border border-line-strong bg-white px-2 text-[16px] sm:text-xs" data-delete-confirm />
+          </label>
+          {error && <p className="text-signal-rose">{error}</p>}
+          <div className="flex gap-2">
+            <button disabled={typed.trim() !== target.name.trim() || busy} onClick={remove} data-delete-confirm-button
+              className="inline-flex h-7 items-center gap-1 rounded bg-signal-rose px-2.5 font-medium text-white disabled:opacity-40">
+              {busy ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} Delete permanently
+            </button>
+            <button onClick={() => setTarget(null)} className="h-7 rounded px-2.5 text-ink-600 hover:bg-white">Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

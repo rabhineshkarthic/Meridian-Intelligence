@@ -70,7 +70,8 @@ interface WorkspaceState {
   deleteQuestion: (qid: string) => Promise<void>
   createProject: (body: NewProject) => Promise<string>
   updateProject: (patch: Partial<NewProject> & { status?: Project['status'] }) => Promise<void>
-  deleteProject: () => Promise<void>
+  /** Deletes a project (default: the open one) with its documents, analyses and reviews; the spending ledger is kept. */
+  deleteProject: (id?: string) => Promise<void>
   uploadSources: (files: File[], projectId?: string) => Promise<{ accepted: Source[]; rejected: { filename: string; error: string }[] }>
   removeSource: (sourceId: string) => Promise<void>
   updateSource: (sourceId: string, patch: Parameters<typeof api.updateSource>[2]) => Promise<void>
@@ -450,9 +451,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [projectId, applyLive, write, refreshProjects],
   )
 
-  const deleteProject = useCallback(async () => {
-    await write(projectId, () => api.deleteProject(projectId))
-    setProjectIdState(demoProjects[0].id)
+  const deleteProject = useCallback(async (id?: string) => {
+    const target = id ?? projectId
+    await write(target, () => api.deleteProject(target))
+    if (target === projectId) setProjectIdState(demoProjects[0].id)
     await refreshProjects()
   }, [projectId, write, refreshProjects])
 
