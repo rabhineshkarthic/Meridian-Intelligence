@@ -110,7 +110,7 @@ def workflow_build(system, xml, task):
     fids = re.findall(r"- (F\d+) \[([^;\]]+);", plain)
     cells = re.findall(r"- (M\d+\.\d+):", plain)
     names = [c.strip() for c in (re.search(r"Companies: (.*?)\.\n", task) or re.search(r"Companies: (.*?)\.", task) or re.match("()", "")).group(1).split(";") if c.strip()]
-    if "findings for one analytical focus" in system:
+    if "## Your task: findings for one analytical focus" in system:
         recs = [R(kind="finding", key=f"F{i}", title=q(s, 9).rstrip(",."), text=s, detail="Simulated interpretation for offline testing.",
                   tags=["impact=High" if i == 1 else "impact=Medium", "period=Not stated", "scope=Not stated", "metric=none"], cites=[f"{pid} | supports | {q(s)}"])
                 for i, (pid, d, s) in enumerate([x for x in sents if re.search(r"\d", x[2])][:3] or sents[:3], 1)]
@@ -118,7 +118,7 @@ def workflow_build(system, xml, task):
             recs.append(R(kind="trend", key="T1", title="Simulated trend", text="A pattern the passages report.", tags=["direction=Emerging", "horizon=Not stated"],
                           links=["F1"], cites=[recs[0]["cites"][0]]))
         return {"status": "ok" if recs else "no_evidence", "evidence_gaps": ["Simulated gap"], "records": recs}
-    if "companies and metrics" in system:
+    if "## Your task: companies and metrics" in system:
         counts = Counter(m for _, _, s in sents for m in CAP.findall(s) if m.split()[0] not in STOP)
         comps = [n for n, c in counts.most_common(4) if c >= 1][:3]
         recs = []
@@ -127,7 +127,7 @@ def workflow_build(system, xml, task):
             if hit:
                 recs.append(R(kind="competitor", key=c, title=c, text=hit[2], tags=["type=competitor", "segment=Not stated", "hq=Not stated"], cites=[f"{hit[0]} | supports | {q(hit[2])}"]))
         return {"metrics": ["Revenue | EUR million | higher", "Market share | % | higher"], "records": recs}
-    if "benchmark facts" in system:
+    if "## Your task: benchmark facts" in system:
         recs, missing = [], []
         for c in names:
             hit = next((x for x in sents if c in x[2] and re.search(r"\d", x[2])), None)
@@ -138,36 +138,36 @@ def workflow_build(system, xml, task):
             recs.append(R(kind="fact", key="Revenue", title=c, text=hit[2], tags=[f"value={num[0].replace(',', '')}", "unit=EUR million", "period=Not stated",
                                                                                   "geography=Global", "basis=as stated", "level=company"], cites=[f"{hit[0]} | supports | {q(hit[2])}"]))
         return {"missing": missing, "records": recs}
-    if "competitor profiles" in system:
+    if "## Your task: competitor profiles" in system:
         recs = []
         for c in names:
             hit = next((x for x in sents if c in x[2]), None)
             if hit:
                 recs.append(R(kind="profile", key=c, title="Strategy and moves", text=hit[2], cites=[f"{hit[0]} | supports | {q(hit[2])}"]))
         return {"records": recs}
-    if "landscape insights" in system:
+    if "## Your task: competitive landscape insights" in system:
         return {"records": [R(kind="insight", key="N1", title="Simulated comparison", text="One company is ahead on the compared metric.", links=cells[:2])] if len(cells) >= 2 else []}
-    if "agreements, contradictions" in system:
+    if "## Your task: agreements, contradictions" in system:
         a = sents[0] if sents else None
         b = next((x for x in sents if a and x[1] != a[1]), None)
         recs = [R(kind="connection", key="K1", title="Sources complement each other", text="Two documents address the same subject.", tags=["type=complements", "strength=Medium"],
                   cites=[f"{a[0]} | {q(a[2])}", f"{b[0]} | {q(b[2])}"])] if a and b else []
         return {"evidence_gaps": ["Simulated evidence gap"], "records": recs}
-    if "connections across perspectives" in system:
+    if "## Your task: connections across perspectives" in system:
         by = {}
         for fid, mod in fids:
             by.setdefault(mod, fid)
         ids = list(by.values())
         return {"records": [R(kind="theme", key="S1", title="Simulated cross-perspective connection", text="How two perspectives relate (simulated).",
                               detail="Why it matters (simulated).", tags=["type=reinforcing", "strength=Medium"], links=ids[:2])] if len(ids) >= 2 else []}
-    if "strategic implications" in system:
+    if "## Your task: strategic implications" in system:
         ids = [f for f, _ in fids] or cells
         return {"recommendations": [R(key="R1", title="Act on the strongest verified finding", text="Simulated rationale.", tags=["priority=High", "horizon=Near term"], links=ids[:2]),
                                     R(key="R2", title="Validate the evidence with a second source", text="Simulated rationale.", tags=["priority=Medium", "horizon=Mid term"], links=ids[1:3] or ids[:1])],
                 "implications": [R(key="I1", title="Simulated opportunity", text="Simulated meaning.", tags=["type=opportunity", "area=Product strategy", "horizon=Mid term"], links=ids[:2]),
                                  R(key="I2", title="Simulated threat", text="Simulated meaning.", tags=["type=threat", "area=Pricing", "horizon=Near term"], links=ids[1:3] or ids[:1])],
                 "open_questions": [R(key="Q1", title="How durable is the evidence?", text="Simulated.", detail="More data.", tags=["priority=High", "type=uncertainty"])]}
-    if "executive synthesis" in system:
+    if "## Your task: executive synthesis" in system:
         return {"takeaway": "Simulated takeaway for offline testing.", "executive_summary": "Simulated executive summary for offline testing [F1].", "limitations": "None."}
     return None
 
