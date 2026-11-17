@@ -37,6 +37,21 @@ The team app runs `python -m app.demo_gateway --mode friends --port 8788` from `
   files first); start as before (without `MERIDIAN_TEAM_WORKFLOW`, with `dist-team-otp`). Anything created after the cutover is lost if the data is restored.
   Note: `backend/app` is shared with the local app, so restart :8001 only after moving `app.workflow` back.
 
+## Meridian Intelligence release (17 November 2026): layout, cutover and rollback
+
+- **Release code** runs from `~/Documents/Meridian-release` (a frozen copy of `~/Documents/Meridian-dev`, where development
+  happens with its own data and no API key). **Data stays** in `~/Documents/AI-Intelligence-Platform/backend/friends_data`;
+  the local app on :8001 and the demo on :8787 keep running from `~/Documents/AI-Intelligence-Platform` unchanged.
+- Start (from `Meridian-release/`), with the team data, the local app's ledger and the shared spending lock of the original folder:
+  `SKIP_BUILD=1 MERIDIAN_FRIENDS_DIST="$PWD/dist-team-20261117" MERIDIAN_FRIENDS_DATA=<orig>/backend/friends_data MERIDIAN_PEER_LEDGER=<orig>/backend/data/meridian.sqlite3 MERIDIAN_SPEND_LOCK=<orig>/backend/.meridian-spend.lock MERIDIAN_EMAIL_OTP=true MERIDIAN_TRUST_LOCAL_PROXY=true MERIDIAN_TEAM_WORKFLOW=true nohup backend/scripts/run_friends.sh`
+  (`<orig>` = `~/Documents/AI-Intelligence-Platform`). Without the peer ledger and the shared lock, the $5 overall safeguard would not see the local app's spending.
+- The upgrade adds one table (`synthesis_sources`); nothing existing changes. No limit on the number of analyses
+  (`MERIDIAN_FRIENDS_ANALYSES_PER_USER` unset); the $0.33 cap, $1 team budget and $5 safeguard are unchanged.
+- **Rollback (keep data):** stop the release app (`lsof -i :8788`), then from `~/Documents/AI-Intelligence-Platform`:
+  `SKIP_BUILD=1 MERIDIAN_FRIENDS_DIST="$PWD/dist-team-20261114" MERIDIAN_EMAIL_OTP=true MERIDIAN_TRUST_LOCAL_PROXY=true MERIDIAN_TEAM_WORKFLOW=true nohup backend/scripts/run_friends.sh`.
+  The 14 November code reads the upgraded database (rehearsed). Grand Synthesis runs then show as ordinary analyses; the per-member count of five applies again.
+- **Full rollback (data too):** additionally restore `team.sqlite3` from the pre-cutover backup folder noted in the deployment report.
+
 ## Backups
 
 - `scripts/backup.py backup [--dest DIR] [--keep 14]`: both databases (SQLite online backup, consistent while the apps run), uploads and archives,

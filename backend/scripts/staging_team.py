@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
-LIVE = BACKEND / "friends_data"
+LIVE = Path(os.environ.get("MERIDIAN_STAGING_SOURCE", BACKEND / "friends_data"))  # the live team data (read-only)
 STAGE = BACKEND / "staging_team"
 PRE = STAGE / "pre-migration.sqlite3"
 DB = STAGE / "meridian.sqlite3"
