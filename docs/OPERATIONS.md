@@ -50,6 +50,9 @@ The team app runs `python -m app.demo_gateway --mode friends --port 8788` from `
 - **Rollback (keep data):** stop the release app (`lsof -i :8788`), then from `~/Documents/AI-Intelligence-Platform`:
   `SKIP_BUILD=1 MERIDIAN_FRIENDS_DIST="$PWD/dist-team-20261114" MERIDIAN_EMAIL_OTP=true MERIDIAN_TRUST_LOCAL_PROXY=true MERIDIAN_TEAM_WORKFLOW=true nohup backend/scripts/run_friends.sh`.
   The 14 November code reads the upgraded database (rehearsed). Grand Synthesis runs then show as ordinary analyses; the per-member count of five applies again.
+- **Project picker update (17 Nov 2026, git e65dd2d, bundle `dist-team-20261117c`):** to return to the previous release interface, restart the
+  release app as above with `MERIDIAN_FRIENDS_DIST="$PWD/dist-team-20261117b"` (git 3a2cb0b). No data change is involved; the pre-deploy backup is
+  `backups/auto/marketradar-20261117T155830Z` (with `team-fingerprint.json`).
 - **Full rollback (data too):** additionally restore `team.sqlite3` from the pre-cutover backup folder noted in the deployment report.
 
 ## Backups
