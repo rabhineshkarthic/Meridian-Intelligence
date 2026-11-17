@@ -18,7 +18,7 @@ from app import auth, budget, config, db
 from app.llm import anthropic_client
 from app.llm.anthropic_client import LLMError
 from app.pipeline import recover_interrupted_runs
-from app.routes import analysis, projects, sources, workflow
+from app.routes import analysis, projects, sources, synthesis, workflow
 
 
 @asynccontextmanager
@@ -83,6 +83,9 @@ FRIENDS_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = tuple(
         # Modular workflow (refused by the workflow itself unless MERIDIAN_TEAM_WORKFLOW is on) and analyst corrections.
         ({"POST"}, _P + r"/(workflow|workflow/plan|corrections|corrections/[^/]+/resolve)"),
         ({"GET", "HEAD"}, r"/api/runs/[^/]+/workflow"),
+        # Grand Synthesis (Combine analyses): same rules as the workflow.
+        ({"GET", "HEAD"}, _P + r"/synthesis/candidates"),
+        ({"POST"}, _P + r"/(synthesis|synthesis/plan)"),
         ({"POST"}, r"/api/runs/[^/]+/workflow/(resume-plan|resume)"),
         ({"PATCH"}, _P + r"(/questions/[^/]+|/sources/[^/]+)?"),
         ({"PUT"}, _P + r"/(reviews|contradiction-reviews)/[^/]+"),
@@ -166,6 +169,7 @@ app.include_router(projects.router)
 app.include_router(sources.router)
 app.include_router(analysis.router)
 app.include_router(workflow.router)
+app.include_router(synthesis.router)
 
 
 @app.get("/api/health")

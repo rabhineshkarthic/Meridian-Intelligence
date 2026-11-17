@@ -62,6 +62,10 @@ class StrategyOut(BaseModel):
     open_questions: list[WRecord] = Field(description="1–4 open_question records (kind = open_question).")
 
 
+class ThemesOut(BaseModel):
+    records: list[WRecord] = Field(description="theme records, 2–6.")
+
+
 class ExecutiveOut(BaseModel):
     takeaway: str = Field(description="One sentence answering the research question, under 30 words.")
     executive_summary: str = Field(description="One paragraph, 120–180 words.")
@@ -157,6 +161,14 @@ You receive the verified findings, benchmark, contradictions, recommendations an
 """
 
 
+THEMES_SYSTEM = _COMMON + """
+## Your task: connections across perspectives (Grand Synthesis)
+You receive verified findings from several earlier analyses of the same project. Each finding line names its analytical perspective and the earlier analyses it comes from (A1, A2…). The findings are the evidence; earlier conclusions listed separately are AI interpretation, never evidence.
+- theme (2–6): key S1…; title = headline under 12 words; text = how findings from different perspectives connect (for example how consumer behaviour bears on product strategy, how competitor moves bear on pricing and positioning, how market developments and risks bear on strategic choices), as AI interpretation; detail = why it matters for the research question; tags type=reinforcing|tension|causal|gap (reinforcing = the perspectives point the same way; tension = they pull in different directions; causal = one plausibly drives the other, as the findings themselves state; gap = a connection the evidence cannot settle), strength=High|Medium|Low; links = the finding keys it rests on: at least two, from at least two different perspectives or earlier analyses. No cites.
+- Findings that rest on the same documents are one piece of evidence, not corroboration: say so when a connection relies on them. Do not introduce figures or facts that are not in the findings.
+"""
+
+
 def _schema(cls) -> dict:
     return _strip_titles(anthropic.transform_schema(cls))
 
@@ -185,6 +197,7 @@ KINDS: dict[str, Kind] = {k.key: k for k in (
     Kind("cross", CROSS_SYSTEM, CrossOut, 9, 7_500, 0, 16_000),
     Kind("strategy", STRATEGY_SYSTEM, StrategyOut, 15, 8_000, 0, 9_000),
     Kind("executive", EXECUTIVE_SYSTEM, ExecutiveOut, 0, 4_000, 0, 9_000),
+    Kind("themes", THEMES_SYSTEM, ThemesOut, 6, 5_000, 0, 12_000),
 )}
 
 COMPANIES_PER_FACT_BATCH = 3

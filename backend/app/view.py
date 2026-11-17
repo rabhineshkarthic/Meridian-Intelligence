@@ -229,6 +229,8 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         if "module" in f:  # workflow runs: module, period, deterministic checks and related claims
             findings[-1].update({"module": f["module"], "period": f.get("period", ""), "checks": f.get("checks", []),
                                  "relatedTo": f.get("relatedTo", []), "nature": f.get("nature", ""), "definition": f.get("definition", "")})
+            if f.get("origins"):  # Grand Synthesis: the earlier analyses and finding IDs this finding comes from
+                findings[-1]["origins"] = f["origins"]
         if contradicted:
             contradicted_findings.add(f["id"])
 
@@ -355,6 +357,7 @@ def build_project(conn, project_id: str, run_id: str | None = None) -> dict | No
         # Workflow runs only (absent for earlier runs): like-for-like benchmark, module checklist and evidence gaps.
         "benchmark": trust.enrich_benchmark(conn, project_id, a.get("benchmark"), evidence),
         "insightDetails": a.get("insightDetails", []),
+        "synthesisThemes": a.get("synthesisThemes"),
         "evidenceGaps": a.get("evidenceGaps", []),
         "aiLimitations": a.get("aiLimitations", ""),
         "priorityFindings": a.get("priorityFindings", []),

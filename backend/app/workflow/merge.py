@@ -26,6 +26,7 @@ MODULE_STATUS_LABELS = {
     "failed": "Failed", "not_started": "Not started", "not_applicable": "Not applicable", "not_selected": "Not assessed (not selected)",
 }
 PRIORITY_LIMIT = 12
+SYNTHESIS_PRIORITY_LIMIT = 24  # a Grand Synthesis combines several analyses: a larger bounded subset
 
 
 def _num(label: str) -> int:
@@ -54,9 +55,27 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
     missing_facts: list[str] = []
     metrics: list[dict] = []
     executive: dict = {}
+    theme_recs: list[dict] = []
+    origins: dict[str, list[dict]] = {}
     for t in done:
         out = t["output"]
         labels = (t.get("checks") or {}).get("labels") or {}
+        if t["kind"] == "import":
+            # Grand Synthesis: verified material of an earlier analysis, re-checked below against the documents like any output.
+            origins.update((t.get("params") or {}).get("origins") or {})
+            for r in out.get("records", []):
+                if r["kind"] == "profile":
+                    profile_recs.append(r)
+                    continue
+                if r["kind"] == "finding":
+                    tg = C.tags(r)
+                    finding_meta[r["key"]] = {"module": t["module"], "taskKey": t["key"], "period": tg.get("period", ""), "metric": tg.get("metric", ""),
+                                              "nature": _nature(tg.get("nature", "")), "definition": _stated(tg.get("definition", ""))}
+                records.append(r)
+            continue
+        if t["kind"] == "themes":
+            theme_recs += out.get("records", [])
+            continue
         if t["kind"] == "topic":
             for r in out.get("records", []):
                 if r["kind"] == "finding":
@@ -131,6 +150,8 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
         meta = finding_meta.get(f["id"], {})
         f.update({"module": meta.get("module", ""), "taskKey": meta.get("taskKey", ""), "period": meta.get("period", ""), "metric": meta.get("metric", ""),
                   "nature": meta.get("nature", ""), "definition": meta.get("definition", "")})
+        if f["id"] in origins:  # the earlier analyses (and their finding IDs) this finding comes from
+            f["origins"] = origins[f["id"]]
         sup = [ev_by_id[e]["sourceId"] for e in f["evidence"] if e in ev_by_id and ev_by_id[e]["relation"] == "supports"]
         ind = independent_sources(sup, groups)
         f["independentSources"] = ind["independent"]
@@ -138,7 +159,7 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
         cited = [passage_text.get(ev_by_id[e]["passageId"], ev_by_id[e]["quote"]) for e in f["evidence"] if e in ev_by_id]
         f["checks"] = finding_checks(f, cited)
     _relate(analysis["findings"], ev_by_id)
-    analysis["priorityFindings"] = priority(analysis["findings"])
+    analysis["priorityFindings"] = priority(analysis["findings"], SYNTHESIS_PRIORITY_LIMIT if origins else PRIORITY_LIMIT)
 
     # Benchmark: verified facts, compared like for like.
     roles = {}
@@ -204,6 +225,23 @@ def assemble(question: str, tasks: list[dict], all_docs: list[PromptDocument], g
     analysis["landscapeInsights"] = [i["text"] for i in insights]
     analysis["evidenceGaps"] = gaps
     analysis["aiLimitations"] = executive.get("limitations", "")
+
+    # Cross-perspective connections (Grand Synthesis): kept only when they rest on at least two existing findings from two
+    # perspectives or two earlier analyses.
+    fmod = {f["id"]: f.get("module") for f in analysis["findings"] if f["evidenceStatus"] != "insufficient"}
+    forig = {f["id"]: {o["alias"] for o in f.get("origins") or []} for f in analysis["findings"]}
+    themes = []
+    for r in theme_recs:
+        ids = list(dict.fromkeys(x.strip() for x in r.get("links", []) if x.strip() in fmod))
+        if len(ids) < 2 or (len({fmod[i] for i in ids}) < 2 and len(set().union(*(forig.get(i, set()) for i in ids))) < 2):
+            report["dropped"].append({"kind": "theme", "title": r.get("title", ""), "reason": "not based on two verified findings from different perspectives or analyses"})
+            continue
+        tg = C.tags(r)
+        themes.append({"id": f"S{len(themes) + 1}", "title": r.get("title", ""), "text": r.get("text", ""), "detail": r.get("detail", ""),
+                       "type": tg.get("type", "reinforcing").lower(), "strength": tg.get("strength", "Medium"), "findingIds": ids,
+                       "modules": sorted({fmod[i] for i in ids if fmod[i]}), "analyses": sorted(set().union(*(forig.get(i, set()) for i in ids)))})
+    if theme_recs or any(t["kind"] == "themes" for t in tasks):
+        analysis["synthesisThemes"] = themes
 
     modules = module_status(plan_modules, tasks, analysis)
     incomplete = [m for m in modules if m["status"] in ("failed", "not_started", "incomplete")]
@@ -323,7 +361,7 @@ def _relate(findings: list[dict], ev_by_id: dict) -> None:
                           (a[0] == info[g["id"]][0] or (a[1] & info[g["id"]][1] and a[2] and a[2] == info[g["id"]][2]))]
 
 
-def priority(findings: list[dict]) -> list[str]:
+def priority(findings: list[dict], limit: int = PRIORITY_LIMIT) -> list[str]:
     """A bounded subset for synthesis: verified findings ranked by impact, independent corroboration and clean checks,
     with each module's best finding first so no module is crowded out. A ranking rule, not a confidence score."""
     impact = {"High": 3, "Medium": 2, "Low": 1}
@@ -342,7 +380,7 @@ def priority(findings: list[dict]) -> list[str]:
         if top:
             first.append(top["id"])
     rest = [f["id"] for f in ranked if f["id"] not in first]
-    return (first + rest)[:PRIORITY_LIMIT]
+    return (first + rest)[:limit]
 
 
 # ── Benchmark ─────────────────────────────────────────────────────────────────
@@ -522,6 +560,8 @@ def module_status(plan_modules: list[dict], tasks: list[dict], a: dict) -> list[
                 short_rec = True
         elif key == "executive":
             counts = {"summary": int(bool(a.get("takeaway")))}
+        elif key == "themes":
+            counts = {"themes": len(a.get("synthesisThemes") or [])}
         stale = False
         if key in ("strategy", "executive"):
             upstream_kinds = {"strategy": ("topic", "roster", "facts", "insights", "cross"), "executive": ("topic", "roster", "facts", "insights", "cross", "strategy")}[key]
@@ -573,7 +613,8 @@ def findings_lines(a: dict, ids: list[str]) -> list[str]:
         docs = sorted({ev[e]["sourceId"] for e in f["evidence"] if e in ev and ev[e]["relation"] == "supports"})
         flags = "; ".join(c["text"] for c in f.get("checks", []))
         nature = (f"{f['nature']}; " if f.get("nature") in ("forecast", "estimate") else "") + (f"definition: {f['definition']}; " if f.get("definition") else "")
-        lines.append(f"- {f['id']} [{MODULE_BY_KEY[f['module']].label if f.get('module') in MODULE_BY_KEY else f['category']}; period {f.get('period') or 'not stated'}; {nature}"
+        origin = (f"from {', '.join(o['alias'] + '·' + o['findingId'] for o in f['origins'])}; ") if f.get("origins") else ""
+        lines.append(f"- {f['id']} [{MODULE_BY_KEY[f['module']].label if f.get('module') in MODULE_BY_KEY else f['category']}; {origin}period {f.get('period') or 'not stated'}; {nature}"
                      f"scope {f.get('scope') or 'not stated'}; documents {', '.join(docs)}; {f.get('independentSources', 0)} independent source(s)]: "
                      f"{f['title']}. {f['statement']}" + (f" Checks: {flags}" if flags else ""))
     return lines
@@ -590,6 +631,7 @@ def material_signature(a: dict, kind: str) -> str:
              "insights": [i["text"] for i in a.get("insightDetails", [])],
              "profiles": [(c["name"], [(x["dimension"], x["text"]) for x in c.get("profile") or []]) for c in a.get("competitors", [])],
              "contradictions": [(x["claimA"]["text"], x["claimB"]["text"]) for x in a["contradictions"]]}
+    parts["themes"] = [(x["title"], x["findingIds"]) for x in a.get("synthesisThemes") or []]
     if kind == "executive":
         parts["recommendations"] = [(r["title"], r["findingIds"]) for r in a.get("recommendationDetails", [])]
         parts["implications"] = [(i["title"], i["findingIds"]) for i in a["implications"]]
@@ -666,6 +708,15 @@ def cross_inputs(a: dict, docs: list[PromptDocument]) -> tuple[list[PromptDocume
     return sel, _block("verified_findings", findings_lines(a, ids))
 
 
+def theme_lines(a: dict) -> list[str]:
+    return [f"- {x['id']} ({x['type']}, {x['strength']}): {x['title']}. {x['text']} [rests on {', '.join(x['findingIds'])}]" for x in a.get("synthesisThemes") or []]
+
+
+def themes_context(a: dict) -> str:
+    ids = [f["id"] for f in a["findings"] if f["evidenceStatus"] != "insufficient" and f["id"] in set(a["priorityFindings"])]
+    return _block("verified_findings", findings_lines(a, ids))
+
+
 def strategy_context(a: dict, exclude: tuple[str, ...] = ("strategy",)) -> str:
     parts = [_block("verified_findings", findings_lines(a, a["priorityFindings"])),
              _block("competitor_benchmark", benchmark_lines(a, with_ids=True)),
@@ -673,6 +724,8 @@ def strategy_context(a: dict, exclude: tuple[str, ...] = ("strategy",)) -> str:
              _block("contradictions", [f"- {x['id']} ({x.get('category', 'contradiction')}): {x['title']}. A: {x['claimA']['text']} B: {x['claimB']['text']} ({x['comparability']})"
                                        for x in a["contradictions"]] or ["None recorded."]),
              _block("module_status", module_lines(a, exclude))]
+    if a.get("synthesisThemes"):
+        parts.insert(1, _block("cross_perspective_connections", theme_lines(a)))
     return "\n\n".join(parts)
 
 

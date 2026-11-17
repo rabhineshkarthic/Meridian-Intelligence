@@ -19,6 +19,7 @@ from app.llm.wire import Record, extract_json
 ALLOWED_KINDS = {
     "topic": {"finding", "trend"}, "roster": {"competitor"}, "facts": {"fact"}, "profiles": {"profile"}, "insights": {"insight"},
     "cross": {"contradiction", "connection"}, "strategy": {"implication", "recommendation", "open_question"}, "executive": set(),
+    "themes": {"theme"},
 }
 # The least a task must return to fulfil its contract (records by kind, or top-level list fields). Fewer is reported as a
 # shortfall: what was returned is kept, and the task stays resumable. Topic tasks have no minimum ("no_evidence" is valid).
@@ -28,7 +29,7 @@ REQUIRED = {
 }
 LIMITS = {  # per record kind, the most a task may return
     "finding": 4, "trend": 2, "competitor": 6, "fact": 12, "profile": 12, "insight": 4, "contradiction": 4, "connection": 5,
-    "implication": 6, "recommendation": 5, "open_question": 4,
+    "implication": 6, "recommendation": 5, "open_question": 4, "theme": 6,
 }
 
 

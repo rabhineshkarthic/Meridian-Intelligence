@@ -269,6 +269,10 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS imports (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, source_db TEXT NOT NULL, imported_by TEXT NOT NULL DEFAULT '',
       manifest TEXT NOT NULL, imported_at TEXT NOT NULL)""",
+    # Grand Synthesis: the exact earlier analyses a synthesis run combined (read-only links; the source runs are never changed).
+    """CREATE TABLE IF NOT EXISTS synthesis_sources (
+      run_id TEXT NOT NULL, source_run_id TEXT NOT NULL, alias TEXT NOT NULL, analysis_sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY (run_id, source_run_id))""",
 ]
 
 # Friends mode only (never applied to the local app's database): invited users, their sessions, project ownership

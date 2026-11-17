@@ -340,7 +340,7 @@ def _resume_selection(ts: list[dict], include_uncertain: bool, refresh: bool) ->
     avail = lambda pred: any(pred(t) and (t["status"] in merge.DONE or t["key"] in picked) for t in ts)  # noqa: E731
     changed = True
     while changed:  # removing one task can strand the tasks that depend on it
-        evidence = avail(lambda t: t["kind"] == "topic")
+        evidence = avail(lambda t: t["kind"] in ("topic", "import"))
         roster = avail(lambda t: t["kind"] == "roster")
         facts = avail(lambda t: t["kind"] == "facts")
         stranded = [k for k in picked if (kinds[k] in ("cross", "strategy", "executive") and not evidence)
@@ -455,7 +455,7 @@ def _state(run: dict) -> tuple[list[dict], dict, list[PromptDocument], dict]:
 
     plan = db.loads(run["raw_output"], {}).get("plan", {})
     res = merge.assemble(run["question"], ts, docs, groups, plan.get("modules", []), validate)
-    return ts, res, docs, {"geography": geography, "groups": groups, "scope": plan.get("focus")}
+    return ts, res, docs, {"geography": geography, "groups": groups, "scope": plan.get("focus"), "synthesis": plan.get("synthesis")}
 
 
 def _readiness(t: dict, ts: list[dict], a: dict) -> tuple[bool, str, str]:
@@ -464,7 +464,7 @@ def _readiness(t: dict, ts: list[dict], a: dict) -> tuple[bool, str, str]:
     done = lambda k: by.get(k, {}).get("status") in merge.DONE  # noqa: E731
     blocked = lambda keys: any(by[k]["status"] in ("failed", "uncertain", "skipped", "budget", "planned", "queued") for k in keys if k in by)  # noqa: E731
     verified = [f for f in a["findings"] if f["evidenceStatus"] != "insufficient"]
-    topic_keys = [x["key"] for x in ts if x["kind"] == "topic"]
+    topic_keys = [x["key"] for x in ts if x["kind"] in ("topic", "import")]
     if t["kind"] == "facts":
         if (t["params"].get("batch") or 1) > T.MAX_FACT_BATCHES:
             return False, "not_applicable", "Not needed: the company list holds at most six companies (two batches)."
@@ -507,13 +507,17 @@ def _readiness(t: dict, ts: list[dict], a: dict) -> tuple[bool, str, str]:
         modules = {f.get("module") for f in verified}
         # Evidence from at least two modules when two or more were planned; a focused analysis with one evidence area (or the
         # strategic evidence scan) builds on that area alone. Verified competitor profiles count as material.
-        need_modules = min(2, len({x["module"] for x in ts if x["kind"] == "topic"}))
+        need_modules = min(2, len({x["module"] for x in ts if x["kind"] in ("topic", "import") and x["module"] != "competitors"}))
         material = len(verified) + _competitor_material(a)
         if material < 3 or len(modules) < need_modules:
             if blocked(topic_keys) or blocked([x["key"] for x in ts if x["module"] == "competitors"]):
                 return False, "skipped", "Waits for findings from tasks that did not complete."
             return False, "insufficient", ("Needs at least 3 verified findings from at least 2 modules." if need_modules >= 2
                                            else "Needs at least 3 verified findings or competitor statements.")
+    elif t["kind"] == "themes":
+        origins = {o["alias"] for f in verified for o in f.get("origins") or []}
+        if len(verified) < 2 or (len({f.get("module") for f in verified}) < 2 and len(origins) < 2):
+            return False, "insufficient", "Needs at least two verified findings from different perspectives or analyses."
     elif t["kind"] == "executive":
         if not verified and not _competitor_material(a):
             if blocked(topic_keys) or blocked([x["key"] for x in ts if x["module"] == "competitors"]):
@@ -562,19 +566,53 @@ def _inputs_unscoped(t: dict, run: dict, a: dict, docs: list[PromptDocument], ex
         text = T.profiles_task(q, names, [d.id for d in sel])
         return render_documents(sel), text, {**t["params"], "companies": names, "passageIds": sorted(p.id for d in sel for p in d.passages),
                                               "documentIds": [d.id for d in sel]}
+    syn = extra.get("synthesis")
+    if kind == "themes":
+        return (merge.themes_context(a) + "\n\n" + _synthesis_blocks(syn, conclusions=True),
+                T.context_task(q, "Connect the perspectives of the verified findings above."), {**t["params"], "findingIds": a["priorityFindings"]})
     if kind == "cross":
         sel, ctx = merge.cross_inputs(a, docs)
         _keep_scope(sel, docs)
-        text = T.context_task(q, ctx + "\n\nCompare the sources behind these findings. Cite the passages in the documents above.")
+        text = T.context_task(q, ctx + "\n\nCompare the sources behind these findings. Cite the passages in the documents above."
+                              + (" The findings come from several earlier analyses: a difference of definition, period or geography between "
+                                 "them is not a contradiction; classify it as such." if syn else ""))
         return render_documents(sel), text, {**t["params"], "passageIds": sorted(p.id for d in sel for p in d.passages),
                                               "findingIds": a["priorityFindings"][:16]}
     if kind == "insights":
         return merge.insights_context(a), T.context_task(q, "Write landscape insights from the verified benchmark above."), t["params"]
     if kind == "strategy":
+        if syn:
+            return (merge.strategy_context(a) + "\n\n" + _synthesis_blocks(syn, conclusions=True),
+                    T.context_task(q, "Derive implications and recommendations from the verified material above. It combines several earlier "
+                                      "analyses: prefer recommendations that connect perspectives (link findings from each perspective they rest "
+                                      "on), and say where evidence is shared between analyses rather than independent."),
+                    {**t["params"], "findingIds": a["priorityFindings"]})
         return merge.strategy_context(a), T.context_task(q, "Derive implications and recommendations from the verified material above."), \
             {**t["params"], "findingIds": a["priorityFindings"]}
+    if syn:
+        return (merge.executive_context(a) + "\n\n" + _synthesis_blocks(syn),
+                T.context_task(q, "Write the executive synthesis of the combined analyses above: the most important findings across "
+                                  "perspectives, how they connect, contradictions and evidence gaps, and the recommended response."),
+                {**t["params"], "findingIds": a["priorityFindings"]})
     return merge.executive_context(a), T.context_task(q, "Write the executive synthesis from the verified material above."), \
         {**t["params"], "findingIds": a["priorityFindings"]}
+
+
+def _synthesis_blocks(syn: dict | None, conclusions: bool = False) -> str:
+    """The earlier analyses a Grand Synthesis combines (dates, focus, limitations) and, for interpretation tasks, their
+    conclusions and verified benchmarks, labelled as earlier AI interpretation, never as evidence."""
+    if not syn:
+        return ""
+    lines = [f"- {x['alias']} = {x['runLabel']} (completed {x['completedAt'][:10]}; focus: {', '.join(x['focus']) or 'full analysis'}; "
+             f"question: {x['question']}" + (f"; limitations: {x['limitations']}" if x.get("limitations") else "") + ")" for x in syn["sources"]]
+    out = merge._block("source_analyses", lines)
+    if conclusions:
+        concl = [f"- {x['alias']}: {r}" for x in syn["sources"] for r in x.get("recommendations", [])]
+        bench = [f"- {x['alias']}: {b}" for x in syn["sources"] for b in x.get("benchmark", [])]
+        out += "\n\n" + merge._block("earlier_conclusions_ai_interpretation_not_evidence", concl or ["None."])
+        if bench:
+            out += "\n\n" + merge._block("earlier_verified_benchmarks", bench)
+    return out
 
 
 def _substance(kind: T.Kind, xml: str, text: str) -> str:
