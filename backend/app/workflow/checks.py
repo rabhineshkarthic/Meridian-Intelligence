@@ -37,9 +37,34 @@ def _kind(r: dict) -> str:
     return {"question": "open_question", "openquestion": "open_question"}.get(k, k)
 
 
+# Tasks whose output has one list per record kind (list name: record kind).
+SPLIT = {"strategy": {"recommendations": "recommendation", "implications": "implication", "open_questions": "open_question"}}
+
+
+def split_to_records(kind: str, data: dict) -> dict:
+    """{"recommendations": [...], ...} -> {"records": [...]} with each record's kind set from its list. Earlier saved outputs
+    (a single "records" list) pass through unchanged."""
+    recs = list(data.get("records") or [])
+    for field, k in SPLIT[kind].items():
+        for r in data.get(field) or []:
+            recs.append({**r, "kind": k} if isinstance(r, dict) else r)
+    return {**{x: v for x, v in data.items() if x not in SPLIT[kind]}, "records": recs}
+
+
 def recover_records(text: str) -> tuple[list[dict], bool]:
-    """Complete record objects from the start of the "records" array of a cut-off JSON response. Returns (records, found)."""
-    m = re.search(r'"records"\s*:\s*\[', text)
+    """Complete record objects from the start of the "records" array of a cut-off JSON response (or, for tasks with one list
+    per record kind, of each of those lists, with the kind set from the list). Returns (records, found)."""
+    out: list[dict] = []
+    found = False
+    for name, k in [("records", None)] + [(f, k) for kinds in SPLIT.values() for f, k in kinds.items()]:
+        recs, hit = _recover_list(text, name)
+        found = found or hit
+        out += [{**r, "kind": k} if k and isinstance(r, dict) else r for r in recs]
+    return out, found
+
+
+def _recover_list(text: str, name: str) -> tuple[list[dict], bool]:
+    m = re.search(r'"' + name + r'"\s*:\s*\[', text)
     if not m:
         return [], False
     dec = json.JSONDecoder()
@@ -83,16 +108,19 @@ def parse(kind: str, text: str, model_cls, truncated: bool, max_findings: int | 
     elif truncated:
         problems.append("The response reached the output limit but its JSON was complete.")
 
-    # Top-level fields other than records: checked against the contract; a mismatch is reported, never filled in.
-    shell = {k: v for k, v in data.items() if k != "records"}
-    try:
-        model_cls.model_validate({**shell, **({"records": []} if "records" in model_cls.model_fields else {})})
-    except ValidationError as e:
-        missing = sorted({str(err["loc"][0]) for err in e.errors() if err["loc"]})
-        if kind == "executive":
-            return {"data": None, "problems": [f"The response did not match the task's format ({', '.join(missing)})."], "recovered": False, "usable": False}
-        if not recovered:
-            problems.append(f"Fields missing or malformed in the response: {', '.join(missing)}. They were left empty, not filled in.")
+    if kind in SPLIT:  # one list per record kind: flattened into records of that kind (a missing list is reported below as a shortfall)
+        data = split_to_records(kind, data)
+    else:
+        # Top-level fields other than records: checked against the contract; a mismatch is reported, never filled in.
+        shell = {k: v for k, v in data.items() if k != "records"}
+        try:
+            model_cls.model_validate({**shell, **({"records": []} if "records" in model_cls.model_fields else {})})
+        except ValidationError as e:
+            missing = sorted({str(err["loc"][0]) for err in e.errors() if err["loc"]})
+            if kind == "executive":
+                return {"data": None, "problems": [f"The response did not match the task's format ({', '.join(missing)})."], "recovered": False, "usable": False}
+            if not recovered:
+                problems.append(f"Fields missing or malformed in the response: {', '.join(missing)}. They were left empty, not filled in.")
 
     kept, counts = [], {}
     for i, r in enumerate(data.get("records") or [], start=1):

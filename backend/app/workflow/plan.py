@@ -5,11 +5,17 @@ A module is relevant when the question asks about it, when it is core to any mar
 performance, cross-source checks, strategy, executive synthesis), or when the documents hold substantial evidence on it.
 A relevant module whose documents hold too little evidence is marked "insufficient evidence" and no request is sent for it.
 The analyst can add or remove modules before approving.
+
+Focus areas (Meridian Intelligence): when the analyst selects focus areas, they alone decide which modules run. Each focus
+area maps to its modules; a module of an unselected area is "not selected" (never sent, never reported as failed). The only
+other tasks are supporting ones, each disclosed in the plan with its reason: the free source check, the executive summary
+that writes the report, a cross-source check of the selected findings, and (Strategy without any evidence area) one
+bounded strategic evidence scan.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app import budget, retrieval
 from app.insight_checks import independent_sources
@@ -26,6 +32,7 @@ class Module:
     vocab: str = ""       # topic vocabulary for retrieval and evidence counting: generic business terms, any industry
     focus: str = ""       # what the module's findings cover (given to the model)
     category: str = ""    # finding category recorded for the module's findings
+    focus_only: bool = False  # planned only from focus-area selections (never by the question-based planner)
 
 
 MODULES: list[Module] = [
@@ -60,13 +67,109 @@ MODULES: list[Module] = [
                  "battery inflation interest rates ban banned require requirement mandatory amendment regulator authority directive labelling disclosure audit",
            focus="regulation, policy and government action, and external factors (technology, supply chain, infrastructure, macroeconomics) affecting the market",
            category="Regulation"),
+    Module("product", "Product and customer experience", focus_only=True,
+           asks=r"product|quality|portfolio|innovat|experience|service|feature|design|custom",
+           vocab="product products quality portfolio range menu innovation innovative launch launched feature features design customization "
+                 "customisation personalised personalized service experience complaints complaint review reviews rating ratings satisfaction wait "
+                 "speed app digital delivery store stores staff support reliability defect returns warranty promise promised expectations offering",
+           focus="product quality, product portfolio, differentiation, innovation, customisation, service quality and customer experience, and "
+                 "gaps between what companies promise and what customers report",
+           category="Product"),
+    Module("strategyscan", "Strategic evidence scan (supports Strategy)", focus_only=True,
+           vocab="strategy strategic plan plans priority priorities growth invest investment investments expansion opportunity opportunities "
+                 "threat threats strength strengths weakness weaknesses initiative initiatives transformation turnaround margin performance "
+                 "outlook guidance target targets reinvention restructuring partnership partnerships",
+           focus="the strategic position the documents report: performance drivers, strengths, weaknesses, opportunities, threats, "
+                 "investments and business choices",
+           category="Strategy"),
     Module("crosssource", "Cross-source agreements, contradictions and evidence gaps", core=True),
     Module("strategy", "Strategic implications, opportunities, threats and recommendations", core=True),
     Module("executive", "Executive intelligence synthesis", core=True),
 ]
 BY_KEY = {m.key: m for m in MODULES}
-TOPIC_MODULES = ("market", "consumers", "pricing", "regulation")
+
+# Broader wording for focused analyses (the seven focus areas). Analyses without a focus selection keep the original
+# wording, so their planning and passage selection are unchanged.
+FOCUS_OVERRIDES: dict[str, dict] = {
+    "consumers": dict(
+        vocab=BY_KEY["consumers"].vocab + " segment segments motivation motivations expectations dissatisfaction habits visits frequency",
+        focus="consumer preferences, purchase motivations, satisfaction and dissatisfaction, customer segments, behaviours, purchase intent, "
+              "barriers and changing expectations"),
+    "pricing": dict(
+        asks=BY_KEY["pricing"].asks + "|position|loyal",
+        vocab=BY_KEY["pricing"].vocab + " loyalty rewards sensitivity positioning perceived",
+        focus="pricing strategy, prices and price changes, relative prices, perceived value, premium versus value positioning, promotions and "
+              "discounts, loyalty programmes, price sensitivity and price-related competitive differentiation"),
+    "regulation": dict(
+        label="Risks, regulation and external factors",
+        asks=BY_KEY["regulation"].asks + "|risk|threat|uncertain",
+        vocab=BY_KEY["regulation"].vocab + " risk risks threat threats uncertainty uncertain volatility exposure litigation lawsuit headwind "
+              "headwinds disruption shortage downturn debt liquidity impairment cyber",
+        focus="risks: regulatory, financial, operational, strategic and market risks, uncertainties and threats, and external factors (policy, "
+              "technology, supply chain, infrastructure, macroeconomics) affecting the market",
+        category="Risk"),
+}
+
+
+def module_for(key: str, focused: bool) -> Module:
+    """The module as planned: with the focus-area wording when the analysis has a focus selection."""
+    m = BY_KEY[key]
+    return replace(m, **FOCUS_OVERRIDES[key]) if focused and key in FOCUS_OVERRIDES else m
+TOPIC_MODULES = ("market", "consumers", "pricing", "regulation", "product", "strategyscan")
 EVIDENCE_MODULES = (*TOPIC_MODULES, "competitors")
+
+
+@dataclass(frozen=True)
+class FocusArea:
+    key: str
+    label: str
+    purpose: str
+    modules: tuple[str, ...]
+
+
+# The seven focus areas the analyst chooses from. Generic: nothing here is specific to one company or industry.
+FOCUS_AREAS: list[FocusArea] = [
+    FocusArea("competitors", "Competitors", "Competitive positioning, company comparison, strengths, weaknesses, innovation, differentiation "
+              "and strategic moves.", ("competitors",)),
+    FocusArea("trends", "Market trends", "Market size, growth, demand patterns, emerging developments, structural trends and industry evolution.",
+              ("market",)),
+    FocusArea("risks", "Risks", "Regulatory, financial, operational, strategic and market risks; uncertainties, conflicting evidence and threats.",
+              ("regulation", "crosssource")),
+    FocusArea("strategy", "Strategy", "Strategic opportunities, implications, business choices and actionable, evidence-based recommendations.",
+              ("strategy",)),
+    FocusArea("consumer", "Consumer perspective", "Consumer preferences, purchase motivations, satisfaction, dissatisfaction, customer segments, "
+              "behaviours and changing expectations.", ("consumers",)),
+    FocusArea("product", "Product & customer experience", "Product quality, portfolio, differentiation, innovation, customisation, service "
+              "quality, customer experience and gaps between company promises and customer feedback.", ("product",)),
+    FocusArea("pricing", "Pricing & positioning", "Pricing strategy, relative prices, perceived value, premium versus value positioning, "
+              "promotion, loyalty, price sensitivity and price-related competitive differentiation.", ("pricing",)),
+]
+FOCUS_BY_KEY = {f.key: f for f in FOCUS_AREAS}
+FOCUS_KEYS = tuple(f.key for f in FOCUS_AREAS)
+
+
+def focus_modules(focus: list[str]) -> tuple[list[str], dict[str, str]]:
+    """(modules to run, {supporting module: why it runs although no selected area names it}) for a focus selection."""
+    selected = [m for f in FOCUS_AREAS if f.key in focus for m in f.modules]
+    evidence = [m for m in selected if m in EVIDENCE_MODULES]
+    support: dict[str, str] = {}
+    if "strategy" in selected and not evidence:
+        support["strategyscan"] = ("Strategy needs evidence to build on and no evidence area is selected, so one bounded scan of the documents "
+                                   "for strategic evidence (performance drivers, strengths, weaknesses, opportunities, threats) runs first.")
+        evidence = ["strategyscan"]
+    if "crosssource" not in selected and any(m in TOPIC_MODULES for m in evidence):
+        support["crosssource"] = "Checks agreement, contradictions and gaps between the sources behind the selected findings."
+    support["executive"] = "Writes the executive summary of the selected areas: the report needs it."
+    mods = list(dict.fromkeys(selected + list(support)))
+    return mods, {k: v for k, v in support.items() if k not in selected}
+
+
+def focus_scope(focus: list[str] | None) -> dict | None:
+    """The scope recorded with a run and shown in its report: selected areas and the areas this analysis does not assess."""
+    if focus is None:
+        return None
+    return {"selected": [{"key": f.key, "label": f.label, "purpose": f.purpose} for f in FOCUS_AREAS if f.key in focus],
+            "notSelected": [{"key": f.key, "label": f.label} for f in FOCUS_AREAS if f.key not in focus]}
 
 MIN_PASSAGES = 3          # fewer relevant passages than this: insufficient evidence, no request is sent
 SUBSTANTIAL_PASSAGES = 8  # this many, from two or more documents, makes an unasked module relevant
@@ -128,15 +231,44 @@ def select_topic(docs: list[PromptDocument], question: str, module: Module, geog
 
 
 def plan(docs: list[PromptDocument], question: str, geography: list[str], groups: dict[str, str | None], model: str,
-         chosen: list[str] | None = None) -> dict:
-    """The workflow plan. `chosen`: module keys the analyst selected (None = the planner's own choice)."""
+         chosen: list[str] | None = None, focus: list[str] | None = None) -> dict:
+    """The workflow plan. `chosen`: module keys the analyst selected (None = the planner's own choice). `focus`: the focus
+    areas the analyst selected; when given, they alone decide the modules (see the module docstring)."""
     q = question.lower()
     modules: list[dict] = []
     task_list: list[dict] = []
     all_ind = independent_sources([d.id for d in docs], groups)
-    for m in MODULES:
+    support: dict[str, str] = {}
+    if focus is not None:
+        chosen, support = focus_modules(focus)
+    owner = {m: f.label for f in FOCUS_AREAS for m in f.modules}
+    for m in (module_for(x.key, focus is not None) for x in MODULES):
         reasons: list[str] = []
         cov = None
+        if m.focus_only and (focus is None or m.key not in chosen):
+            if focus is not None and m.key == "product":
+                modules.append({"key": m.key, "label": m.label, "paid": True, "status": "not_selected", "reasons": ["Not selected: this analysis does not assess it."],
+                                "coverage": None, "tasks": []})
+            continue
+        if focus is not None and m.key != "sources":
+            if m.key not in chosen:
+                modules.append({"key": m.key, "label": m.label, "paid": True, "status": "not_selected",
+                                "reasons": ["Not selected: this analysis does not assess it."], "coverage": None, "tasks": []})
+                continue
+            cov = _coverage(docs, m.vocab, groups) if m.key in EVIDENCE_MODULES else None
+            if m.key in support:
+                reasons.append("Supporting task: " + support[m.key])
+            else:
+                reasons.append(f"Selected focus area: {owner.get(m.key, m.label)}.")
+            status = "planned"
+            if cov is not None and cov["passages"] == 0:
+                status = "insufficient"
+                reasons.append("No passage of the selected documents addresses it: no request is sent.")
+            elif cov is not None and cov["passages"] < MIN_PASSAGES:
+                reasons.append(f"Only {cov['passages']} relevant passage(s) in the selected documents: the result may be thin.")
+            modules.append({"key": m.key, "label": m.label, "paid": True, "status": status, "reasons": reasons, "coverage": cov, "tasks": [],
+                            "supporting": m.key in support, "focusArea": None if m.key in support else owner.get(m.key)})
+            continue
         if m.key == "sources":
             modules.append({"key": m.key, "label": m.label, "paid": False, "status": "planned",
                             "reasons": ["Always run: geography, publisher independence and topic coverage are checked locally at no cost."],
@@ -176,6 +308,10 @@ def plan(docs: list[PromptDocument], question: str, geography: list[str], groups
     evidence_planned = [k for k in EVIDENCE_MODULES if k in planned]
     for x in modules:  # synthesis modules need at least one evidence module
         if x["key"] in ("crosssource", "strategy", "executive") and x["status"] == "planned" and not evidence_planned:
+            if focus is not None:
+                x["status"] = "insufficient"
+                x["reasons"].append("None of the selected areas has evidence in the selected documents, so there is nothing to synthesise.")
+                continue
             x["status"] = "insufficient"
             x["reasons"].append("No evidence module is planned, so there is nothing to synthesise.")
     planned = {x["key"] for x in modules if x["status"] == "planned"}
@@ -197,7 +333,7 @@ def plan(docs: list[PromptDocument], question: str, geography: list[str], groups
     for mk in TOPIC_MODULES:
         if mk not in planned:
             continue
-        m = BY_KEY[mk]
+        m = module_for(mk, focus is not None)
         cov = next(x for x in modules if x["key"] == mk)["coverage"]
         batches = 2 if mk == "market" and cov["tokens"] > SECOND_BATCH_SHARE * T.KINDS["topic"].passage_tokens else 1
         used: set[str] = set()
@@ -242,6 +378,15 @@ def plan(docs: list[PromptDocument], question: str, geography: list[str], groups
     max_cost = round(sum(t["estMaxCostUsd"] for t in task_list), 6)
     sent_docs = {x for t in task_list for x in (t["params"].get("documentIds") or [])}
     unused_relevant = [v for k, v in unused.items() if k not in sent_docs]
+    scope = focus_scope(focus)
+    deliverables = None
+    if focus is not None:
+        deliverables = [f"{f['label']}: findings with verified citations" + (" and a like-for-like benchmark with company profiles" if f["key"] == "competitors"
+                        else " and recommendations with priorities, owners and open questions" if f["key"] == "strategy"
+                        else " and conflicting evidence between sources" if f["key"] == "risks" else "") for f in scope["selected"]]
+        deliverables.append("Executive summary and Intelligence Brief (PDF) covering the selected areas only")
     return {"version": T.WORKFLOW_VERSION, "question": question, "geography": geography, "modules": modules, "tasks": task_list,
+            "focus": scope, "deliverables": deliverables,
+            "repairMaxCostUsd": round(max_cost + sum(t["estMaxCostUsd"] for t in task_list), 6),
             "requests": len(task_list), "maxCostUsd": max_cost, "longContext": any(t["longContext"] for t in task_list),
             "documents": len(docs), "independentSources": all_ind["independent"], "unusedRelevant": unused_relevant}

@@ -23,7 +23,7 @@ DONE = ("completed", "partial")
 UNFINISHED = ("failed", "uncertain", "partial", "skipped", "budget", "planned", "queued")
 MODULE_STATUS_LABELS = {
     "verified": "Completed · citations matched", "limited": "Completed with limitations", "incomplete": "Incomplete · resumable", "insufficient": "Insufficient evidence",
-    "failed": "Failed", "not_started": "Not started", "not_applicable": "Not applicable",
+    "failed": "Failed", "not_started": "Not started", "not_applicable": "Not applicable", "not_selected": "Not assessed (not selected)",
 }
 PRIORITY_LIMIT = 12
 
@@ -479,6 +479,10 @@ def module_status(plan_modules: list[dict], tasks: list[dict], a: dict) -> list[
                         "notes": [f"{pm['coverage']['documents']} documents from {pm['coverage']['independentSources']} independent sources."],
                         "counts": {}, "tasks": [], "resumable": False})
             continue
+        if pm["status"] == "not_selected":  # outside the analyst's focus: never failed or incomplete
+            out.append({"key": key, "label": pm["label"], "status": "not_selected", "statusLabel": MODULE_STATUS_LABELS["not_selected"],
+                        "notes": [], "counts": {}, "tasks": [], "resumable": False})
+            continue
         if pm["status"] in ("not_applicable", "excluded"):
             out.append({"key": key, "label": pm["label"], "status": "not_applicable", "statusLabel": MODULE_STATUS_LABELS["not_applicable"],
                         "notes": pm["reasons"][-1:], "counts": {}, "tasks": [], "resumable": False})
@@ -597,7 +601,7 @@ def module_lines(a: dict, exclude: tuple[str, ...] = ()) -> list[str]:
     """Status of the other modules. A synthesis task never receives its own (pre-refresh) status, which it would otherwise
     report as a limitation of the summary it is writing."""
     return [f"- {m['label']}: {m['statusLabel']}" + (f" ({'; '.join(m['notes'][:2])})" if m["notes"] else "")
-            for m in a["workflow"]["modules"] if m["key"] not in exclude]
+            for m in a["workflow"]["modules"] if m["key"] not in exclude and m.get("status") != "not_selected"]
 
 
 def profile_lines(a: dict) -> list[str]:

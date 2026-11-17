@@ -10,6 +10,10 @@ Cost safety
 - No retries: SDK retries must be 0 and a failed task is never re-sent automatically. A task whose billing is uncertain
   (timeout, dropped connection, server error, or a restart while it was in flight) is counted at its exact maximum and is
   re-sent only when the analyst explicitly includes it in a resume.
+- Optional repair (opt-in, disclosed before approval): a task whose response arrived but fell short of its contract (too few
+  records, or no usable record) may be sent once more within the same approval, so the analysis can finish without a
+  resume. Never for timeouts, API errors, cut-off responses or uncertain billing; a completed task is never repeated; the
+  repair is sent only if it fits within what was approved.
 
 Checkpoints
 - A task's state is saved before it is sent ("sending") and after it returns, so a restart never loses a result and never
@@ -91,7 +95,8 @@ _PLAN_CACHE: dict[str, tuple[float, dict]] = {}
 PLAN_CACHE_SECONDS = 900
 
 
-def _plan_key(conn, project_id: str, question: str, source_ids: list[str], model: str, modules: list[str] | None) -> str:
+def _plan_key(conn, project_id: str, question: str, source_ids: list[str], model: str, modules: list[str] | None,
+              focus: list[str] | None = None) -> str:
     """Everything the plan depends on: question, model, modules, each document's content hash and metadata, the project's
     geography, and the planner version. Any change produces a new plan."""
     import hashlib, json as _json
@@ -101,23 +106,28 @@ def _plan_key(conn, project_id: str, question: str, source_ids: list[str], model
                                            (project_id, *source_ids))]
     scope = conn.execute("SELECT scope FROM projects WHERE id=?", (project_id,)).fetchone()
     blob = _json.dumps([T.WORKFLOW_VERSION, project_id, question, sorted(source_ids), model, sorted(modules) if modules is not None else None,
-                        rows, scope[0] if scope else None])
+                        rows, scope[0] if scope else None, sorted(focus) if focus is not None else None])
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
-def make_plan(project_id: str, question: str, source_ids: list[str], model: str, modules: list[str] | None = None) -> dict:
+def make_plan(project_id: str, question: str, source_ids: list[str], model: str, modules: list[str] | None = None,
+              focus: list[str] | None = None) -> dict:
     """The plan shown to the analyst before approval. Local only: nothing is sent to Anthropic. A plan for identical inputs
     is reused for a few minutes, so approving it does not repeat the (free but slow) planning of a large collection."""
     import copy
 
     _guard_mode()
     question, source_ids = _clean(question, source_ids)
+    if focus is not None:
+        focus = [f for f in P.FOCUS_KEYS if f in set(focus)]
+        if not focus:
+            raise WorkflowError(422, "Select at least one focus area.")
     if model not in config.settings.allowed_models:
         raise WorkflowError(422, f"Model '{model}' is not enabled.")
     with db.connect() as conn:
         if not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
             raise WorkflowError(404, "Project not found.")
-        key = _plan_key(conn, project_id, question, source_ids, model, modules)
+        key = _plan_key(conn, project_id, question, source_ids, model, modules, focus)
         cached = _PLAN_CACHE.get(key)
         docs = geography = groups = None
         if not cached or time.monotonic() - cached[0] > PLAN_CACHE_SECONDS:
@@ -129,7 +139,7 @@ def make_plan(project_id: str, question: str, source_ids: list[str], model: str,
     if docs is None:
         pl = copy.deepcopy(cached[1])
     else:
-        pl = P.plan(docs, question, geography, groups, model, modules)
+        pl = P.plan(docs, question, geography, groups, model, modules, focus)
         if len(_PLAN_CACHE) > 32:
             _PLAN_CACHE.clear()
         _PLAN_CACHE[key] = (time.monotonic(), copy.deepcopy(pl))
@@ -137,6 +147,12 @@ def make_plan(project_id: str, question: str, source_ids: list[str], model: str,
     warnings = []
     if pl["maxCostUsd"] > s.max_cost_per_analysis_usd:
         warnings.append(f"The maximum cost exceeds the per-analysis cap of ${s.max_cost_per_analysis_usd:.2f}. Remove a module or some documents.")
+    pl["repairMaxCostUsd"] = round(min(pl.get("repairMaxCostUsd") or pl["maxCostUsd"], s.max_cost_per_analysis_usd), 6)
+    pl["repairAvailable"] = pl["repairMaxCostUsd"] > pl["maxCostUsd"] + 1e-9
+    pl["repairNote"] = ("Optional: if a step's response arrives but falls short of its requirements (for example, no recommendations), send that "
+                        "step once more within this approval instead of stopping. Never for timeouts, API errors or uncertain billing; "
+                        "completed steps are never repeated. Approving the repair raises the maximum to "
+                        f"${pl['repairMaxCostUsd']:.4f}; you are charged only for requests actually sent.")
     if pl["maxCostUsd"] > left:
         warnings.append(f"The maximum cost exceeds the remaining overall budget of ${max(left, 0):.4f}.")
     if pl["longContext"]:
@@ -169,10 +185,11 @@ def _claim_key(conn, key: str | None, run_id: str, kind: str, approved: float, l
 
 
 def start(project_id: str, question: str, question_id: str | None, source_ids: list[str], model: str, modules: list[str] | None,
-          confirmed: float | None, idempotency_key: str | None, user_id: str | None = None) -> dict:
+          confirmed: float | None, idempotency_key: str | None, user_id: str | None = None, focus: list[str] | None = None,
+          repair: bool = False) -> dict:
     from app.pipeline import _running, _running_lock, get_run, input_fingerprint
 
-    pl = make_plan(project_id, question, source_ids, model, modules)
+    pl = make_plan(project_id, question, source_ids, model, modules, focus)
     s = config.settings
     if confirmed is None:
         raise WorkflowError(428, f"Approve the maximum cost of ${pl['maxCostUsd']:.4f} before starting. No request was sent.")
@@ -213,7 +230,8 @@ def start(project_id: str, question: str, question_id: str | None, source_ids: l
         cov.update({"analysisMode": "workflow"})
         fp = input_fingerprint(conn, project_id, "anthropic", model, question, source_ids, f"workflow:{T.WORKFLOW_VERSION}:{run_id}")
         seq = (conn.execute("SELECT COALESCE(MAX(seq),0) FROM runs WHERE project_id=?", (project_id,)).fetchone()[0]) + 1
-        raw = {"format": T.RAW_FORMAT, "version": T.WORKFLOW_VERSION, "plan": {k: v for k, v in pl.items() if k != "tasks"}}
+        raw = {"format": T.RAW_FORMAT, "version": T.WORKFLOW_VERSION, "plan": {k: v for k, v in pl.items() if k != "tasks"}, "repair": bool(repair)}
+        cov["focus"] = pl.get("focus")
         conn.execute(
             """INSERT INTO runs (id, project_id, seq, status, stage, provider, model, effort, prompt_version, question, question_id,
                source_ids, input_fingerprint, started_at, max_cost_usd, estimated_input_tokens, long_context, selection, raw_output, raw_format, outcome)
@@ -435,9 +453,9 @@ def _state(run: dict) -> tuple[list[dict], dict, list[PromptDocument], dict]:
         docs, geography, groups = load_inputs(conn, run["project_id"], db.loads(run["source_ids"], []))
     from app.pipeline import validate
 
-    plan_modules = db.loads(run["raw_output"], {}).get("plan", {}).get("modules", [])
-    res = merge.assemble(run["question"], ts, docs, groups, plan_modules, validate)
-    return ts, res, docs, {"geography": geography, "groups": groups}
+    plan = db.loads(run["raw_output"], {}).get("plan", {})
+    res = merge.assemble(run["question"], ts, docs, groups, plan.get("modules", []), validate)
+    return ts, res, docs, {"geography": geography, "groups": groups, "scope": plan.get("focus")}
 
 
 def _readiness(t: dict, ts: list[dict], a: dict) -> tuple[bool, str, str]:
@@ -487,20 +505,36 @@ def _readiness(t: dict, ts: list[dict], a: dict) -> tuple[bool, str, str]:
             return False, "insufficient", "Fewer than two verified findings from different documents."
     elif t["kind"] == "strategy":
         modules = {f.get("module") for f in verified}
-        if len(verified) < 3 or len(modules) < 2:
-            if blocked(topic_keys):
+        # Evidence from at least two modules when two or more were planned; a focused analysis with one evidence area (or the
+        # strategic evidence scan) builds on that area alone. Verified competitor profiles count as material.
+        need_modules = min(2, len({x["module"] for x in ts if x["kind"] == "topic"}))
+        material = len(verified) + _competitor_material(a)
+        if material < 3 or len(modules) < need_modules:
+            if blocked(topic_keys) or blocked([x["key"] for x in ts if x["module"] == "competitors"]):
                 return False, "skipped", "Waits for findings from tasks that did not complete."
-            return False, "insufficient", "Needs at least 3 verified findings from at least 2 modules."
+            return False, "insufficient", ("Needs at least 3 verified findings from at least 2 modules." if need_modules >= 2
+                                           else "Needs at least 3 verified findings or competitor statements.")
     elif t["kind"] == "executive":
-        if not verified:
-            if blocked(topic_keys):
+        if not verified and not _competitor_material(a):
+            if blocked(topic_keys) or blocked([x["key"] for x in ts if x["module"] == "competitors"]):
                 return False, "skipped", "Waits for findings from tasks that did not complete."
             return False, "insufficient", "No verified finding to summarise."
     return True, "", ""
 
 
 def _inputs(t: dict, run: dict, a: dict, docs: list[PromptDocument], extra: dict) -> tuple[str, str, dict]:
-    """(documents block, task text, params to record) for a task, built from the saved plan or from verified results."""
+    """(documents block, task text, params to record) for a task, built from the saved plan or from verified results. A
+    focused analysis gives every task its scope (selected areas, and those not assessed)."""
+    xml, text, params = _inputs_unscoped(t, run, a, docs, extra)
+    return xml, T.with_scope(text, extra.get("scope")), params
+
+
+def _competitor_material(a: dict) -> int:
+    """Verified competitor statements (profiles and like-for-like benchmark cells) a synthesis task can build on."""
+    return sum(len(c.get("profile") or []) for c in a.get("competitors", [])) + sum(len(g["cells"]) for g in (a.get("benchmark") or {}).get("groups", []))
+
+
+def _inputs_unscoped(t: dict, run: dict, a: dict, docs: list[PromptDocument], extra: dict) -> tuple[str, str, dict]:
     q = run["question"]
     kind = t["kind"]
     if kind in ("topic", "roster"):
@@ -570,6 +604,8 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
         run = db.row(conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
         auth = db.row(conn.execute("SELECT * FROM workflow_auth WHERE id=?", (auth_id,)).fetchone())
     model, approved = run["model"], float(auth["approved_usd"])
+    repair = bool(db.loads(run["raw_output"], {}).get("repair"))
+    repaired: set[str] = set()
     spent = 0.0
     try:
         with db.connect() as conn:
@@ -580,6 +616,7 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
         # Synthesis already out of date when this approval began can never be "confirmed current" by an unchanged comparison.
         stale_before = {m["key"] for m in res["analysis"]["workflow"]["modules"] if any("Out of date" in n for n in m.get("notes", []))}
         queue = [t["key"] for t in ts if t["status"] == "queued" or t["key"] in refresh_keys]
+        total = len(queue)
         for n, key in enumerate(queue, start=1):
             ts, res, docs, extra = _state(run)
             t = next(x for x in ts if x["key"] == key)
@@ -605,7 +642,8 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
                     _save(run_id, key, status=st, note=note)
                 continue
             kind = T.KINDS[t["kind"]]
-            _stage(run_id, f"Task {n} of {len(queue)}: {t['label']}")
+            _stage(run_id, (f"Repairing {t['label']} (one further request, within your approval)" if key in repaired
+                            else f"Step {min(n, total)} of {total}: {t['label']}"))
             xml, text, params = _inputs(t, run, a, docs, extra)
             substance = _substance(kind, xml, text)
             unchanged = t["module"] not in stale_before and ((substance == (t.get("checks") or {}).get("substanceHash"))
@@ -623,7 +661,8 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
             input_hash = hashlib.sha256((kind.system + json.dumps(kind.schema) + xml + text).encode()).hexdigest()[:16]
             entry = {"auth": auth_id, "at": db.now_iso(), "inputHash": input_hash}
             prev = {k: t[k] for k in ("status", "output", "checks", "completed_order", "note")}
-            refreshing = key in refresh_keys and t["status"] in merge.DONE
+            # A refresh, or the repair of a partial result: if it fails, the earlier (partial) result is kept.
+            refreshing = (key in refresh_keys or key in repaired) and t["status"] in merge.DONE
             try:
                 counted = _count(xml, text, model, kind)
             except LLMError as e:
@@ -684,6 +723,10 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
                 else:
                     _save(run_id, key, status="failed", note=" ".join(parsed["problems"]), error_kind="invalid_output", error=" ".join(parsed["problems"]),
                           history=hist, output=None, checks={"problems": parsed["problems"]}, **common)
+                    if repair and key not in repaired and not cut:
+                        repaired.add(key)
+                        queue.insert(n, key)  # the repair is sent next, before any task that depends on it
+                        _requeue(run_id, key, "Response unusable: one repair request follows within your approval.")
                 continue
             data = parsed["data"]
             labels = {}
@@ -701,6 +744,10 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
                 hist_entry["labels"] = (prev["checks"] or {}).get("labels")
             _save(run_id, key, status=status, note=("The model reported no evidence on this focus." if no_evidence else ""), output=data, checks=checks,
                   completed_order=order, error_kind=None, error=None, history=t["history"] + [{**hist_entry, "status": status}], **common)
+            if repair and status == "partial" and parsed.get("short") and not parsed["recovered"] and not cut and not refreshing and key not in repaired:
+                repaired.add(key)
+                queue.insert(n, key)
+                _requeue(run_id, key, "Fell short of its requirements: one repair request follows within your approval.")
         _finalise(run_id, auth_id, t0)
     except Exception as e:  # noqa: BLE001 - never lose the run: record the error, keep every saved task
         from app import ops
@@ -720,6 +767,13 @@ def execute(run_id: str, auth_id: str, refresh_keys: list[str]) -> None:
 
         with _running_lock:
             _running.discard(run["project_id"])
+
+
+def _requeue(run_id: str, key: str, note: str) -> None:
+    """Queues a task for its one repair request. Its saved output stays in place until the repair returns."""
+    with db.connect() as conn:  # a partial result stays "partial" (and counted) until its repair succeeds; a failed one is queued
+        conn.execute("UPDATE run_tasks SET status=CASE WHEN status='failed' THEN 'queued' ELSE status END, note=?, updated_at=? WHERE run_id=? AND key=?",
+                     (note, db.now_iso(), run_id, key))
 
 
 def _finish_unsent(run_id: str, t: dict, entry: dict, kind: str, message: str, prev: dict, refreshing: bool) -> None:

@@ -11,6 +11,7 @@ from app.workflow.orchestrator import WorkflowError
 router = APIRouter(prefix="/api", tags=["workflow"])
 
 _MODULE_KEYS = "^(market|competitors|consumers|pricing|regulation|crosssource|strategy|executive)$"
+_FOCUS_KEYS = "^(competitors|trends|risks|strategy|consumer|product|pricing)$"
 
 
 class PlanIn(BaseModel):
@@ -19,6 +20,8 @@ class PlanIn(BaseModel):
     model: str | None = None
     # Modules the analyst chose; omitted = the planner's own choice.
     modules: list[str] | None = Field(default=None, max_length=12)
+    # Focus areas the analyst selected (Meridian Intelligence); when given they alone decide the modules.
+    focus: list[str] | None = Field(default=None, max_length=7)
 
 
 class StartIn(PlanIn):
@@ -26,6 +29,8 @@ class StartIn(PlanIn):
     confirmedMaxCostUsd: float | None = Field(default=None, ge=0, le=1000)
     # Generated once per approval in the browser: a repeated request with the same key never starts a second paid run.
     idempotencyKey: str | None = Field(default=None, min_length=8, max_length=80)
+    # Opt-in: one repair request per task that falls short of its contract, within the approved amount.
+    repair: bool = False
 
 
 class ResumePlanIn(BaseModel):
@@ -53,11 +58,23 @@ def _modules(m: list[str] | None) -> list[str] | None:
     return m
 
 
+def _focus(f: list[str] | None) -> list[str] | None:
+    import re
+
+    if f is None:
+        return None
+    bad = [x for x in f if not re.match(_FOCUS_KEYS, x)]
+    if bad:
+        raise HTTPException(422, f"Unknown focus area(s): {', '.join(bad)}.")
+    return f
+
+
 @router.post("/projects/{project_id}/workflow/plan")
 def plan(project_id: str, body: PlanIn) -> dict:
     """The proposed modules, why each is relevant, its evidence coverage, the tasks and the maximum cost. Nothing is sent."""
     try:
-        return orchestrator.make_plan(project_id, body.question, body.sourceIds, body.model or config.settings.default_model, _modules(body.modules))
+        return orchestrator.make_plan(project_id, body.question, body.sourceIds, body.model or config.settings.default_model, _modules(body.modules),
+                                      _focus(body.focus))
     except WorkflowError as e:
         raise _err(e) from e
 
@@ -66,7 +83,8 @@ def plan(project_id: str, body: PlanIn) -> dict:
 def start(project_id: str, body: StartIn, request: Request) -> dict:
     try:
         return orchestrator.start(project_id, body.question, body.questionId, body.sourceIds, body.model or config.settings.default_model,
-                                  _modules(body.modules), body.confirmedMaxCostUsd, body.idempotencyKey, auth.current_user_id(request))
+                                  _modules(body.modules), body.confirmedMaxCostUsd, body.idempotencyKey, auth.current_user_id(request),
+                                  _focus(body.focus), body.repair)
     except WorkflowError as e:
         raise _err(e) from e
 

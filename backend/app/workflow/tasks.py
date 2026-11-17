@@ -55,7 +55,11 @@ class CrossOut(BaseModel):
 
 
 class StrategyOut(BaseModel):
-    records: list[WRecord] = Field(description="implication, recommendation and open_question records.")
+    # Three separate lists (recommendations first): with one shared list the model could stop after a single kind of record,
+    # which left analyses incomplete (implications only, no recommendations). Parsed back into records of the named kind.
+    recommendations: list[WRecord] = Field(description="2–5 recommendation records (kind = recommendation).")
+    implications: list[WRecord] = Field(description="2–6 implication records (kind = implication).")
+    open_questions: list[WRecord] = Field(description="1–4 open_question records (kind = open_question).")
 
 
 class ExecutiveOut(BaseModel):
@@ -137,6 +141,7 @@ STRATEGY_SYSTEM = _COMMON + """
 ## Your task: strategic implications and recommendations
 You receive the verified findings (by key), and where available the competitor benchmark (cell IDs such as M1.2), competitor profiles, cross-source contradictions and the status of each analytical module. Build only on this material; introduce no new facts and no figures that are not in it.
 Write for the decision-maker the research question names (for example a manufacturer, a brand owner, a vendor or an investor). If it names none, say whom each point is for.
+Return three lists: recommendations, implications and open_questions. Each list must meet its minimum.
 - implication (2–6): key I1…; title; text = what it means for that decision-maker (AI interpretation); tags type=opportunity|threat|risk, area=<business area, e.g. Product strategy, Pricing, Channel, Partnerships, Investment, Supply chain; use Market entry only when the question is about entering a market>, horizon=Near term|Mid term|Long term; links = finding keys it derives from (at least one).
 - recommendation (2–5): key R1…; title = the specific action (imperative, under 15 words: what to do, not "monitor" or "consider"); text = the business rationale tied to the findings; detail = implementation considerations (sequencing, prerequisites, who acts); extra = risks and uncertainties, including where the evidence is single-source, from another geography, a forecast, or contradicted; tags priority=High|Medium|Low, horizon=Near term|Mid term|Long term, owner=<the decision-maker who should act, e.g. "Product leadership of a mainstream manufacturer">, validate=<what must be confirmed before acting, e.g. "a second independent source for F4">; links = finding keys it rests on (at least one; prefer findings supported by more than one independent source) and, where competitor evidence bears on it, benchmark cell IDs (e.g. M1.2).
 - open_question (1–4): key Q1…; title = the question; text = what the evidence leaves unresolved; detail = suggested sources; tags priority=High|Medium|Low, type=uncertainty|evidence gap.
@@ -147,8 +152,8 @@ EXECUTIVE_SYSTEM = _COMMON + """
 ## Your task: executive synthesis
 You receive the verified findings, benchmark, contradictions, recommendations and the completion status of every analytical module. Write for a senior decision-maker. Introduce no new facts.
 - takeaway: one sentence answering the research question.
-- executive_summary: one paragraph connecting market performance, competition, customers, pricing, regulation and the recommended response, citing finding keys in brackets, e.g. [F3]. Name evidence that is single-source, a forecast, or from another geography. Do not merge figures that use different definitions.
-- limitations: the analytical areas that are incomplete, failed or rest on insufficient evidence (say "None" only if every module completed).
+- executive_summary: one paragraph connecting the analysed areas (and, where available, the recommended response), citing finding keys in brackets, e.g. [F3]. Name evidence that is single-source, a forecast, or from another geography. Do not merge figures that use different definitions.
+- limitations: the analytical areas that are incomplete, failed or rest on insufficient evidence (say "None" only if every module completed). Areas the analyst did not select are out of scope, not limitations: do not list them here.
 """
 
 
@@ -218,6 +223,24 @@ def facts_task(question: str, companies: list[str], metrics: list[str], doc_ids:
 def profiles_task(question: str, companies: list[str], doc_ids: list[str]) -> str:
     return (question_block(question) + _PARTIAL + "Companies: " + "; ".join(companies)
             + f".\nReturn at most {2 * len(companies)} profile records (2 per company). Documents: {', '.join(doc_ids)}. " + _TAIL)
+
+
+def scope_block(scope: dict | None) -> str:
+    """The analyst's focus selection, given to every task of a focused analysis."""
+    if not scope:
+        return ""
+    sel = "; ".join(f"{f['label']} ({f['purpose'].rstrip('.')})" for f in scope["selected"])
+    out = ", ".join(f["label"] for f in scope["notSelected"])
+    return ("<analysis_scope>\n" + escape(f"Selected focus areas: {sel}.") + "\n"
+            + (escape(f"Not assessed in this analysis: {out}. Use material on these only where it is essential to explain a point about a "
+                      "selected area; never write separate analysis about them.") + "\n" if out else "")
+            + "</analysis_scope>\n\n")
+
+
+def with_scope(text: str, scope: dict | None) -> str:
+    """Inserts the scope block after the research question (tasks of analyses without a focus selection are unchanged)."""
+    block = scope_block(scope)
+    return text.replace("</research_question>\n\n", "</research_question>\n\n" + block, 1) if block else text
 
 
 def context_task(question: str, instruction: str) -> str:
